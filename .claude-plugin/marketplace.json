@@ -1,0 +1,13 @@
+{
+  "name": "resala-auc",
+  "owner": {
+    "name": "Resala AUC"
+  },
+  "plugins": [
+    {
+      "name": "sponsorship",
+      "source": "./plugins/sponsorship",
+      "description": "Sponsorship agent skills for Resala AUC: find sponsor prospects for an event and research a fact sheet for each one."
+    }
+  ]
+}

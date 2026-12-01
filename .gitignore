@@ -6,7 +6,12 @@ dist/
 !package.json
 !package-lock.json
 !tsconfig.json
+# Claude Code plugin manifests for the sponsorship agent.
+!.claude-plugin/marketplace.json
+!plugins/**/.claude-plugin/plugin.json
 .gstack/
+# Local output of the sponsorship skills (company research). Never committed.
+sponsorship-research/
 
 # Build output. `npm run build` regenerates all of this into dist/, which is what
 # CI publishes — committed copies at the repo root only ever went stale.

@@ -1,0 +1,8 @@
+{
+  "name": "sponsorship",
+  "version": "0.1.0",
+  "description": "Sponsorship agent skills for Resala AUC. Phase 0: prospect-list and fact-sheet, saving results as local files for the Fundraising Head to grade.",
+  "author": {
+    "name": "Resala AUC"
+  }
+}
