@@ -32,9 +32,11 @@ export function slugify(title: string): string {
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // Phone numbers: a run starting with "+" or a leading 0 (Egyptian mobiles and
-// landlines), spaces/dashes allowed, 9-15 digits in total. Amounts and years
-// never start with 0 or "+", so they are left alone.
-const PHONE_RUN = /(?:\+|\b0)\d[\d\s-]{6,18}\d/g;
+// landlines), with spaces, dashes, dots or brackets between digits, 9-15 digits
+// in total; or an Egyptian mobile written without its 0 (1012345678). Amounts
+// and years never look like that, so they are left alone. This is a safety net,
+// not a guarantee: the skills also tell Claude never to write contacts down.
+const PHONE_RUN = /(?:\+|\b0)\d[\d\s().-]{6,18}\d|\b1[0125]\d{8}\b/g;
 function isPhone(run: string): boolean {
   const digits = run.replace(/\D/g, "").length;
   return digits >= 9 && digits <= 15;

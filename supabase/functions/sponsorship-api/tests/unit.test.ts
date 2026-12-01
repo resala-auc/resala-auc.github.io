@@ -46,6 +46,22 @@ Deno.test("url with digits not mistaken for phone", () => {
   const r = checkDraft("fact_sheet", { ...sheet, what_they_fund: [{ text: "x", source_url: "https://x.com/news/01012345678" }] });
   assert(r.ok);
 });
+Deno.test("phones written with brackets, dots or no leading 0 are caught", () => {
+  for (const t of ["call (010) 1234 5678", "010.1234.5678", "1012345678", "+20 (10) 1234-5678"]) {
+    assertEquals(findContacts(t).length, 1, t);
+    assert(!/\d{4}/.test(stripContacts(t)), t);
+  }
+  for (const t of ["Revenue 12,000,000,000 in 2025", "Founded 1952, 1,200 branches", "v0.2.0 on 01.02.2027"]) {
+    assertEquals(findContacts(t), [], t);
+  }
+});
+Deno.test("emails and WhatsApp links inside source urls rejected", () => {
+  for (const url of ["https://wa.me/201012345678", "https://x.com/?to=mona@co.com", "https://x.com/?to=mona%40co.com"]) {
+    const r = checkDraft("fact_sheet", { ...sheet, what_they_fund: [{ text: "x", source_url: url }] });
+    assert(!r.ok, url);
+  }
+  assert(checkDraft("fact_sheet", { ...sheet, what_they_fund: [{ text: "x", source_url: "https://medium.com/@bm/csr-2025" }] }).ok);
+});
 Deno.test("oversize rejected", () => {
   const r = checkDraft("fact_sheet", { ...sheet, unknowns: Array(20).fill("y".repeat(300)), csr_focus: Array(20).fill({ text: "z".repeat(1000), source_url: "https://a.com" }) });
   assert(!r.ok && r.error.includes("too long"));

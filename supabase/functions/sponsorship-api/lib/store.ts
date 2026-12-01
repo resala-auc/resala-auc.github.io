@@ -7,17 +7,20 @@ import { InputError, normalizeDomain, slugify, stripContacts } from "./text.ts";
 
 /* ---------- Reads ---------- */
 
-export async function listEvents(sql: Sql): Promise<Row[]> {
+export async function listEvents(sql: Sql, includeArchived = false): Promise<Row[]> {
   return await sql`
-    select e.slug, e.title, e.event_date, e.status, e.brief is not null as has_brief,
+    select e.slug, e.title, e.event_date, e.status, e.brief is not null as has_brief, e.archived,
            (select count(*)::int from sp_prospects p where p.event_id = e.id) as prospects,
            (select count(*)::int from sp_drafts d where d.event_id = e.id and d.status = 'awaiting_approval') as awaiting_approval
-    from sp_events e where not e.archived
-    order by e.created_at desc`;
+    from sp_events e where ${includeArchived ? sql`true` : sql`not e.archived`}
+    order by e.archived, e.created_at desc`;
 }
 
-export async function eventBySlug(sql: Sql | Tx, slug: string): Promise<Row> {
-  const [event] = await sql`select * from sp_events where slug = ${String(slug ?? "").trim().toLowerCase()} and not archived`;
+/** An event by its short name. Archived ones only for the portal (to view or restore them). */
+export async function eventBySlug(sql: Sql | Tx, slug: string, includeArchived = false): Promise<Row> {
+  const [event] = await sql`
+    select * from sp_events
+    where slug = ${String(slug ?? "").trim().toLowerCase()} and (${includeArchived} or not archived)`;
   if (!event) throw new InputError(`No event called "${slug}". Use list_events to see the event names.`);
   return event;
 }
@@ -127,9 +130,12 @@ export async function saveEventBrief(sql: Sql, caller: Caller, brief: unknown, s
     if (event?.archived) throw new InputError(`The event "${eventSlug}" is archived. Pick another name.`);
     if (!event) {
       if (slug && slug !== slugify(slug)) throw new InputError(`Event names use lowercase words and dashes, e.g. "${slugify(slug)}".`);
-      [event] = await tx`
+      // Two people starting the same event at once: the second reuses the first's row.
+      await tx`
         insert into sp_events (slug, title, owner_email) values (${eventSlug}, ${value.title}, ${caller.email})
-        returning id`;
+        on conflict (slug) do nothing`;
+      [event] = await tx`select id, archived from sp_events where slug = ${eventSlug}`;
+      if (event.archived) throw new InputError(`The event "${eventSlug}" is archived. Pick another name.`);
     }
     const id = await insertDraft(tx, caller, "event_brief", event.id, null, value);
     return { draft_id: id, event_slug: eventSlug, status: "awaiting_approval", message: `Saved the brief for "${eventSlug}". ${PENDING}` };
@@ -184,8 +190,10 @@ export async function saveProspectAngle(sql: Sql, caller: Caller, slug: string, 
   const key = normalizeDomain(domain);
   return await sql.begin(async (tx: Tx) => {
     const event = await eventBySlug(tx, slug);
-    const [company] = await tx`select id from sp_companies where domain = ${key}`;
-    if (!company) throw new InputError(`${key} is not in the library yet. Save a fact sheet for it instead.`);
+    const [company] = await tx`
+      select c.id from sp_companies c
+      where c.domain = ${key} and c.approved and exists (select 1 from sp_fact_sheets f where f.company_id = c.id)`;
+    if (!company) throw new InputError(`${key} has no approved fact sheet in the library yet. Save a fact sheet for it instead.`);
     const id = await insertDraft(tx, caller, "prospect_angle", event.id, company.id, value);
     return { draft_id: id, status: "awaiting_approval", message: `Saved the angle for ${key}. ${PENDING}` };
   });
@@ -216,7 +224,7 @@ export async function saveUpdate(
               ${parsed.data.proposed_stage ?? null})`;
     await tx`
       update sp_prospects
-      set last_contact = current_date, updated_at = now(),
+      set last_contact = (now() at time zone 'Africa/Cairo')::date, updated_at = now(),
           proposed_stage = coalesce(${parsed.data.proposed_stage ?? null}, proposed_stage)
       where id = ${prospect.id}`;
     const stage = parsed.data.proposed_stage ? ` The stage change to "${parsed.data.proposed_stage}" waits for the owner or a Head to accept it.` : "";

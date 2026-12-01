@@ -52,11 +52,14 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
         select d.id, d.kind, d.payload, d.created_by, d.created_at, e.slug as event_slug, e.title as event_title,
                c.domain, c.name as company,
                (select verified_at from sp_fact_sheets f where f.company_id = d.company_id
-                order by verified_at desc limit 1) as library_verified_at
+                order by verified_at desc limit 1) as library_verified_at,
+               (select coalesce(json_agg(a.domain), '[]'::json) from sp_companies a
+                where a.archived and (a.id = d.company_id or (d.kind = 'prospect_list' and a.domain in (
+                  select x->>'domain' from jsonb_array_elements(d.payload->'prospects') x)))) as archived_domains
         from sp_drafts d join sp_events e on e.id = d.event_id
         left join sp_companies c on c.id = d.company_id
         where d.status = 'awaiting_approval'
-        order by d.created_at`;
+        order by d.created_at limit 100`;
     case "approve": {
       const input = parse(z.object({ id: Id, payload: z.unknown().optional(), remove: z.array(z.number().int().min(0)).max(50).optional() }), body);
       return await approveDraft(sql, caller, input.id, { payload: input.payload, remove: input.remove }, staleDays());
@@ -67,7 +70,7 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
     }
     case "history": {
       const input = parse(z.object({ event_slug: Slug }), body);
-      const event = await eventBySlug(sql, input.event_slug);
+      const event = await eventBySlug(sql, input.event_slug, true);
       return await sql`
         select d.id, d.kind, d.status, d.reject_reason, d.created_by, d.created_at, d.reviewed_by, d.reviewed_at,
                d.edited, d.removed_count, c.domain
@@ -77,7 +80,7 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
 
     /* ----- Events and pipeline ----- */
     case "events":
-      return await listEvents(sql);
+      return await listEvents(sql, atLeast(caller, "head"));
     case "event_update": {
       requireRole(caller, "head", "change events");
       const input = parse(z.object({
@@ -86,7 +89,7 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
         event_date: OptionalDate,
         archived: z.boolean().optional(),
       }), body);
-      const event = await eventBySlug(sql, input.event_slug);
+      const event = await eventBySlug(sql, input.event_slug, true);
       await sql`
         update sp_events set
           status = ${input.status ?? event.status},
@@ -97,7 +100,7 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
     }
     case "pipeline": {
       const input = parse(z.object({ event_slug: Slug }), body);
-      const event = await eventBySlug(sql, input.event_slug);
+      const event = await eventBySlug(sql, input.event_slug, true);
       const showContacts = atLeast(caller, "member");
       const prospects = await sql`
         select p.id, c.name as company, c.domain, c.sector, p.fit_score, p.why_fit, p.sponsor_type, p.angle,
@@ -223,6 +226,7 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
       requireRole(caller, "head", "update the Google Sheet copy");
       return await exportMirror(sql, caller.email);
     case "exports":
+      requireRole(caller, "head", "see Google Sheet updates");
       return await sql`select started_at, finished_at, ok, error, triggered_by from sp_exports order by started_at desc limit 10`;
 
     default:

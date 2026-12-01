@@ -32,6 +32,8 @@ create table sp_tokens (
   last_used_at  timestamptz
 );
 
+create index sp_tokens_email on sp_tokens (email);
+
 create table sp_events (
   id           uuid primary key default gen_random_uuid(),
   slug         text not null unique check (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
@@ -87,6 +89,7 @@ create table sp_prospects (
   unique (event_id, company_id)
 );
 create index sp_prospects_event on sp_prospects (event_id);
+create index sp_prospects_company on sp_prospects (company_id);
 
 create table sp_updates (
   id              uuid primary key default gen_random_uuid(),

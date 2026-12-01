@@ -23,7 +23,7 @@ jobs:
           deno-version: v2.x
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 2.105.0
       - name: Type-check
         run: deno check --no-config supabase/functions/sponsorship-api/index.ts
       - name: Unit tests

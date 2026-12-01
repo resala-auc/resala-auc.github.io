@@ -109,7 +109,14 @@ export function checkDraft(kind: DraftKind, payload: unknown): { ok: true; value
   if (new TextEncoder().encode(json).length > MAX_PAYLOAD_BYTES) {
     return { ok: false, error: `The ${kind} is too long (over ${MAX_PAYLOAD_BYTES / 1000} KB). Shorten it.` };
   }
-  const contacts = findContacts(json.replace(/"(?:source_url|source_urls|angle_source_urls)":(?:"[^"]*"|\[[^\]]*\])/g, ""));
+  // Source links are full of digits (article ids), so they skip the phone
+  // check, but an email or a WhatsApp chat link in one is still a contact.
+  const URL_FIELDS = /"(?:source_url|source_urls|angle_source_urls)":(?:"[^"]*"|\[[^\]]*\])/g;
+  const urls = (json.match(URL_FIELDS) ?? []).join(" ");
+  const contacts = [
+    ...findContacts(json.replace(URL_FIELDS, "")),
+    ...(urls.match(/[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}|wa\.me\/\S*?(?=")|whatsapp\.com\/send\S*?(?=")/gi) ?? []),
+  ];
   if (contacts.length) {
     return { ok: false, error: `Remove contact details before saving (found: ${contacts.slice(0, 3).join(", ")}). People add contacts in the portal.` };
   }

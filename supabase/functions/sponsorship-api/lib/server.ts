@@ -59,7 +59,10 @@ async function handlePortal(request: Request): Promise<Response> {
   if (request.method !== "POST") return json({ error: "Use POST." }, 405);
   let body: Record<string, unknown>;
   try {
-    body = await request.json();
+    // Content-Length can be absent (chunked), so measure the body itself.
+    const text = await request.text();
+    if (text.length > MAX_BODY_BYTES) return json({ error: "That request is too large." }, 413);
+    body = JSON.parse(text);
   } catch {
     return json({ error: "Send a JSON body." }, 400);
   }

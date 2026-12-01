@@ -4,7 +4,7 @@
 import { type Caller, requireRole } from "./auth.ts";
 import type { Row, Sql, Tx } from "./db.ts";
 import { checkDraft, type DraftKind } from "./schemas.ts";
-import { InputError, normalizeDomain } from "./text.ts";
+import { findContacts, InputError, normalizeDomain } from "./text.ts";
 
 export type ApproveOptions = {
   /** The head's edited version of the payload, if they changed anything. */
@@ -37,18 +37,28 @@ async function claim(tx: Tx, caller: Caller, id: string, status: "approved" | "r
   );
 }
 
-/** Adds the company to the library (or refreshes it) as approved. */
+/**
+ * Adds the company to the library as approved. A company already in the library
+ * keeps the team's name and sector, and an archived one stays archived: only a
+ * Head restoring it in the Library brings it back.
+ */
 async function approveCompany(
   tx: Tx, c: { name: string; domain: string; sector: string; previously_sponsored?: boolean },
-): Promise<string> {
+): Promise<{ id: string; archived: boolean }> {
   const [row] = await tx`
     insert into sp_companies (name, domain, sector, previously_sponsored, approved)
     values (${c.name}, ${c.domain}, ${c.sector}, ${c.previously_sponsored ?? false}, true)
     on conflict (domain) do update set
-      name = excluded.name, sector = excluded.sector, approved = true, archived = false,
+      name = case when sp_companies.approved then sp_companies.name else excluded.name end,
+      sector = case when sp_companies.approved then sp_companies.sector else excluded.sector end,
+      approved = true,
       previously_sponsored = sp_companies.previously_sponsored or excluded.previously_sponsored
-    returning id`;
-  return row.id;
+    returning id, archived`;
+  return { id: row.id, archived: row.archived };
+}
+
+function archivedError(domain: string): InputError {
+  return new InputError(`${domain} is archived in the library. Restore it there first if the team wants to approach it again, or reject this draft.`);
 }
 
 async function setAngle(tx: Tx, eventId: string, companyId: string, angle: string): Promise<void> {
@@ -70,6 +80,11 @@ export async function approveDraft(
 
     let removed = 0;
     let message = "";
+    if (options.payload !== undefined && options.remove?.length) {
+      // The unticked positions are of the original list; an edited list may be
+      // in a different order, so the two can't be combined safely.
+      throw new InputError("Either untick companies or edit the data, not both. Untick first and approve, or remove them in the edit.");
+    }
     if (kind === "prospect_list") {
       const drop = new Set((options.remove ?? []).filter((i) => Number.isInteger(i)));
       // deno-lint-ignore no-explicit-any
@@ -78,11 +93,14 @@ export async function approveDraft(
       if (!kept.length) throw new InputError("Every prospect was unticked. Reject the list instead.");
       payload = { ...payload, prospects: kept };
       const seen = new Set<string>();
+      const skipped: string[] = [];
       for (const p of kept) {
         const domain = normalizeDomain(p.domain);
         if (seen.has(domain)) continue; // same company twice: keep the first
         seen.add(domain);
-        const companyId = await approveCompany(tx, { ...p, domain });
+        const company = await approveCompany(tx, { ...p, domain });
+        if (company.archived) { skipped.push(domain); continue; }
+        const companyId = company.id;
         await tx`
           insert into sp_prospects (event_id, company_id, fit_score, why_fit, sponsor_type)
           values (${draft.event_id}, ${companyId}, ${p.fit_score}, ${p.why_fit}, ${p.sponsor_type})
@@ -90,13 +108,21 @@ export async function approveDraft(
             fit_score = excluded.fit_score, why_fit = excluded.why_fit,
             sponsor_type = excluded.sponsor_type, updated_at = now()`;
       }
-      message = `Approved ${seen.size} prospects${removed ? ` (${removed} removed)` : ""}.`;
+      const added = seen.size - skipped.length;
+      message = `Approved ${added} prospects${removed ? ` (${removed} removed)` : ""}.` +
+        (skipped.length ? ` Skipped ${skipped.join(", ")}: archived in the library (restore there first to add).` : "");
     } else if (kind === "event_brief") {
       await tx`update sp_events set brief = ${tx.json(payload)}, title = ${payload.title} where id = ${draft.event_id}`;
       message = "Approved the event brief.";
     } else if (kind === "fact_sheet") {
       const domain = normalizeDomain(payload.domain);
-      const companyId = await approveCompany(tx, { name: payload.company, domain, sector: payload.sector });
+      const [drafted] = await tx`select domain from sp_companies where id = ${draft.company_id}`;
+      if (drafted && drafted.domain !== domain) {
+        throw new InputError(`This sheet was saved for ${drafted.domain}; the edit changed it to ${domain}. Keep the domain, or reject it and have Claude research ${domain} separately.`);
+      }
+      const company = await approveCompany(tx, { name: payload.company, domain, sector: payload.sector });
+      if (company.archived) throw archivedError(domain);
+      const companyId = company.id;
       const { angle_for_this_event, angle_source_urls: _urls, ...facts } = payload;
       // id = draft id: a retried approval cannot add a second sheet.
       await tx`
@@ -108,7 +134,8 @@ export async function approveDraft(
       message = `Approved the fact sheet for ${domain}. It stays current for ${staleDays} days.`;
     } else if (kind === "prospect_angle") {
       if (!draft.company_id) throw new InputError("This angle is not linked to a company.");
-      await tx`update sp_companies set approved = true, archived = false where id = ${draft.company_id}`;
+      const [company] = await tx`select domain, archived from sp_companies where id = ${draft.company_id}`;
+      if (company?.archived) throw archivedError(company.domain);
       await setAngle(tx, draft.event_id, draft.company_id, payload.angle);
       message = "Approved the angle.";
     }
@@ -124,6 +151,8 @@ export async function rejectDraft(sql: Sql, caller: Caller, id: string, reason: 
   requireRole(caller, "head", "reject drafts");
   const why = String(reason ?? "").trim().slice(0, 1000);
   if (!why) throw new InputError("Say why, so whoever runs Claude next can fix it.");
+  // The reason goes back to Claude, which must never see contact details.
+  if (findContacts(why).length) throw new InputError("Leave contact details out of the reason: Claude reads it. Put them on the prospect instead.");
   await sql.begin((tx: Tx) => claim(tx, caller, id, "rejected", why));
   return { rejected: true };
 }

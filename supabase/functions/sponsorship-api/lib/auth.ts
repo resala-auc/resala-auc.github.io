@@ -30,11 +30,14 @@ export function bytesFromB64url(value: string): Uint8Array<ArrayBuffer> {
 
 /* ---------- Google sign-in ---------- */
 
-let googleKeysCache: { keys: Map<string, CryptoKey>; expiresAt: number } | null = null;
+let googleKeysCache: { keys: Map<string, CryptoKey>; expiresAt: number; fetchedAt: number } | null = null;
 
 async function googleSigningKey(kid: string): Promise<CryptoKey> {
   // Refetched on expiry, and on an unknown kid, since Google rotates its keys.
-  if (!googleKeysCache || googleKeysCache.expiresAt < Date.now() || !googleKeysCache.keys.has(kid)) {
+  // An unknown kid refetches at most once a minute, so forged sign-ins with
+  // random kids can't make us hammer Google.
+  const unknownKid = googleKeysCache && !googleKeysCache.keys.has(kid) && Date.now() - googleKeysCache.fetchedAt > 60_000;
+  if (!googleKeysCache || googleKeysCache.expiresAt < Date.now() || unknownKid) {
     const response = await fetch("https://www.googleapis.com/oauth2/v3/certs");
     if (!response.ok) throw new AuthError("Could not reach Google to check the sign-in. Try again.");
     const maxAge = Number(response.headers.get("cache-control")?.match(/max-age=(\d+)/)?.[1] ?? 3600);
@@ -46,7 +49,7 @@ async function googleSigningKey(kid: string): Promise<CryptoKey> {
         await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]),
       );
     }
-    googleKeysCache = { keys: imported, expiresAt: Date.now() + maxAge * 1000 };
+    googleKeysCache = { keys: imported, expiresAt: Date.now() + maxAge * 1000, fetchedAt: Date.now() };
   }
   const key = googleKeysCache.keys.get(kid);
   if (!key) throw new AuthError("Google did not recognise that sign-in. Sign in again.");

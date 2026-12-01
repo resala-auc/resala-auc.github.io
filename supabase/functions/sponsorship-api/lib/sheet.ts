@@ -3,6 +3,7 @@
 // truth; the mirror is overwritten on every run (nightly, or a portal button).
 import { b64urlFromBytes } from "./auth.ts";
 import type { Row, Sql } from "./db.ts";
+import { InputError } from "./text.ts";
 
 const TABS = ["Pipeline", "Library", "Events"] as const;
 type Tabs = Record<typeof TABS[number], string[][]>;
@@ -113,7 +114,13 @@ async function sheets(token: string, path: string, init: RequestInit = {}): Prom
 /** Overwrites the mirror tabs, creating any that are missing. Logs the run in sp_exports. */
 export async function exportMirror(sql: Sql, triggeredBy: string): Promise<{ ok: true; rows: number }> {
   const sheetId = Deno.env.get("SPONSORSHIP_SHEET_ID") ?? "";
-  const [run] = await sql`insert into sp_exports (triggered_by) values (${triggeredBy}) returning id`;
+  // One export at a time (the nightly run and "Update now" could overlap).
+  const [run] = await sql`
+    insert into sp_exports (triggered_by)
+    select ${triggeredBy}
+    where not exists (select 1 from sp_exports where finished_at is null and started_at > now() - interval '5 minutes')
+    returning id`;
+  if (!run) throw new InputError("The Google Sheet is already being updated. Try again in a minute.");
   try {
     if (!sheetId) throw new Error("SPONSORSHIP_SHEET_ID is not set.");
     const tabs = await loadMirror(sql);
@@ -128,11 +135,16 @@ export async function exportMirror(sql: Sql, triggeredBy: string): Promise<{ ok:
         body: JSON.stringify({ requests: missing.map((title) => ({ addSheet: { properties: { title } } })) }),
       });
     }
-    await sheets(token, `${id}/values:batchClear`, { method: "POST", body: JSON.stringify({ ranges: [...TABS] }) });
+    // Write first, then clear only what is left below the new rows, so a
+    // failure part-way never leaves the Sheet empty.
     await sheets(token, `${id}/values:batchUpdate`, {
       method: "POST",
       // RAW: nothing a company or Claude wrote is ever evaluated as a formula.
       body: JSON.stringify({ valueInputOption: "RAW", data: TABS.map((t) => ({ range: `${t}!A1`, values: tabs[t] })) }),
+    });
+    await sheets(token, `${id}/values:batchClear`, {
+      method: "POST",
+      body: JSON.stringify({ ranges: TABS.map((t) => `${t}!A${tabs[t].length + 1}:ZZ`) }),
     });
     await sql`update sp_exports set finished_at = now(), ok = true where id = ${run.id}`;
     return { ok: true, rows: TABS.reduce((n, t) => n + tabs[t].length - 2, 0) };
