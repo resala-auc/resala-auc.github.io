@@ -4,9 +4,9 @@ name: Sponsorship tests
 # migrations applied (approvals, roles, RLS lock-down, the Claude connector).
 on:
   push:
-    paths: ["supabase/functions/sponsorship-api/**", "supabase/migrations/**", ".github/workflows/sponsorship-tests.yml"]
+    paths: ["supabase/functions/sponsorship-api/**", "supabase/functions/_shared/**", "supabase/migrations/**", ".github/workflows/sponsorship-tests.yml"]
   pull_request:
-    paths: ["supabase/functions/sponsorship-api/**", "supabase/migrations/**"]
+    paths: ["supabase/functions/sponsorship-api/**", "supabase/functions/_shared/**", "supabase/migrations/**"]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,8 @@ jobs:
         run: deno check --no-config supabase/functions/sponsorship-api/index.ts
       - name: Unit tests
         run: deno test --no-config supabase/functions/sponsorship-api/tests/unit.test.ts
+      - name: Shared sign-in helpers behave exactly as submit's originals
+        run: deno test --no-config -A supabase/functions/_shared/shared.test.ts
       - name: Start local database (applies migrations)
         run: supabase db start
       - name: Integration tests

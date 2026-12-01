@@ -8,6 +8,7 @@ import {
 import { callerByEmail, type Row, type Sql, staleDays, type Tx } from "./db.ts";
 import { z } from "./deps.ts";
 import { STAGES } from "./schemas.ts";
+import { decide, describeConnect } from "./oauth.ts";
 import { exportMirror } from "./sheet.ts";
 import { eventBySlug, listEvents } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
@@ -41,7 +42,10 @@ export async function signin(sql: Sql, env: PortalEnv, body: Row) {
 }
 
 /** Every portal action except signin. `caller` was checked from the session. */
-export async function handle(sql: Sql, caller: Caller, action: string, body: Row): Promise<unknown> {
+/** `ctx`: this server's public URL and the session secret, for the Claude app connection steps. */
+export async function handle(
+  sql: Sql, caller: Caller, action: string, body: Row, ctx = { base: "", sessionSecret: "" },
+): Promise<unknown> {
   switch (action) {
     case "me":
       return caller;
@@ -107,8 +111,8 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
                p.stage, p.proposed_stage, p.owner_email, p.last_contact, p.updated_at,
                ${showContacts ? sql`p.contact_name, p.contact_email, p.contact_phone, p.notes,` : sql``}
                (select coalesce(json_agg(u order by u.created_at desc), '[]'::json) from (
-                  select summary, next_step, next_step_date, proposed_stage, author_email, created_at
-                  from sp_updates x where x.prospect_id = p.id order by created_at desc limit 10) u) as updates
+                  select summary, next_step, next_step_date, proposed_stage, author_email, created_at, happened_on
+                  from sp_updates x where x.prospect_id = p.id order by happened_on desc, created_at desc limit 10) u) as updates
         from sp_prospects p join sp_companies c on c.id = p.company_id
         where p.event_id = ${event.id}
         order by p.fit_score desc nulls last, c.name`;
@@ -156,9 +160,10 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
 
     /* ----- Connector tokens ----- */
     case "tokens":
+      // App connections renew themselves hourly, so they last as long as their refresh token.
       return await sql`
-        select id, label, created_at, expires_at, revoked_at, last_used_at,
-               (revoked_at is null and expires_at > now()) as active
+        select id, label, kind, created_at, coalesce(refresh_expires_at, expires_at) as expires_at, revoked_at, last_used_at,
+               (revoked_at is null and coalesce(refresh_expires_at, expires_at) > now()) as active
         from sp_tokens where email = ${caller.email} order by created_at desc limit 50`;
     case "token_create": {
       // Any role may connect Claude; viewers' connections can only read.
@@ -168,7 +173,7 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
         await tx`select pg_advisory_xact_lock(hashtext(${`tokens|${caller.email}`}))`;
         const [{ n }] = await tx`
           select count(*)::int as n from sp_tokens
-          where email = ${caller.email} and revoked_at is null and expires_at > now()`;
+          where email = ${caller.email} and kind = 'key' and revoked_at is null and expires_at > now()`;
         if (n >= MAX_ACTIVE_TOKENS) throw new InputError(`You already have ${n} active connections. Revoke an old one first.`);
         const [row] = await tx`
           insert into sp_tokens (token_hash, email, label, expires_at)
@@ -180,6 +185,16 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
       // The only time the token is ever shown.
       return { id: created.id, token, expires_at: created.expires_at };
     }
+    /* ----- Connecting the Claude app (see oauth.ts) ----- */
+    case "connect_info": {
+      const input = parse(z.object({ connect: z.string().max(4000) }), body);
+      return { ...(await describeConnect(input.connect, ctx.sessionSecret)), email: caller.email, role: caller.role };
+    }
+    case "connect_decide": {
+      const input = parse(z.object({ connect: z.string().max(4000), approve: z.boolean() }), body);
+      return await decide(sql, caller.email, ctx.base, ctx.sessionSecret, input.connect, input.approve);
+    }
+
     case "token_revoke": {
       const input = parse(z.object({ id: Id }), body);
       const [row] = await sql`
@@ -195,7 +210,8 @@ export async function handle(sql: Sql, caller: Caller, action: string, body: Row
       requireRole(caller, "admin", "manage the team");
       return await sql`
         select u.email, u.name, u.role, u.active, u.created_at,
-               (select count(*)::int from sp_tokens t where t.email = u.email and t.revoked_at is null and t.expires_at > now()) as active_tokens
+               (select count(*)::int from sp_tokens t where t.email = u.email and t.revoked_at is null
+                and coalesce(t.refresh_expires_at, t.expires_at) > now()) as active_tokens
         from sp_users u order by u.active desc, u.role, u.email`;
     case "user_save": {
       requireRole(caller, "admin", "manage the team");

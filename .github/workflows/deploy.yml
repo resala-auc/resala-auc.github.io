@@ -33,6 +33,8 @@ jobs:
         run: deno test --no-config supabase/functions/submit/event-reports.test.ts
       - name: Test sponsorship rules
         run: deno test --no-config supabase/functions/sponsorship-api/tests/unit.test.ts
+      - name: Test shared sign-in helpers
+        run: deno test --no-config -A supabase/functions/_shared/shared.test.ts
       - name: Build
         run: npm run build
       - name: Configure GitHub Pages

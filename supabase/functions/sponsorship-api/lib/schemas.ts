@@ -82,6 +82,7 @@ export const Update = z.object({
   summary: text(2000).describe("A summary of the conversation. Do not paste raw chats or contact details."),
   next_step: z.string().trim().max(500).default(""),
   next_step_date: IsoDate.optional(),
+  happened_on: IsoDate.optional().describe("The date the call, meeting or chat happened (YYYY-MM-DD). Leave out if it was today."),
   proposed_stage: Stage.optional().describe("Suggest a new pipeline stage; the owner or a head accepts it."),
 });
 

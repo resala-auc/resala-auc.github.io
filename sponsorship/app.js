@@ -1,3 +1,10 @@
+// Never run inside someone else's frame: an invisible portal under a fake page
+// could trick a click on "Allow" or "Approve" (clickjacking).
+if (window.top !== window.self) {
+  document.documentElement.innerHTML = "";
+  throw new Error("The sponsorship portal can't be shown inside another page.");
+}
+
 // The sponsorship portal. Loaded as a file (not inline) so the page's
 // Content-Security-Policy can refuse every script that isn't ours or Google's.
 /* ---------- Config ---------- */
@@ -14,6 +21,8 @@ const STAGES = ["approved", "contacted", "in_discussion", "deck_sent", "won", "l
 const STAGE_LABEL = { approved: "Approved", contacted: "Contacted", in_discussion: "In discussion", deck_sent: "Deck sent", won: "Won", lost: "Lost" };
 const KIND_LABEL = { event_brief: "Event brief", prospect_list: "Prospect list", fact_sheet: "Fact sheet", prospect_angle: "Angle" };
 const RANK = { viewer: 0, member: 1, head: 2, admin: 3 };
+// Skills offered as downloads for the Claude app (built into skills/*.zip).
+const SKILLS = ["event-brief", "prospect-list", "fact-sheet", "log-update"];
 
 /* ---------- Safe HTML: everything interpolated is escaped unless it is already Safe ---------- */
 class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -77,6 +86,7 @@ async function render() {
       try { me = await call("me"); } catch { return; }
     } else return renderSignIn();
   }
+  if (connectRequest) return renderConnect();
   const [view, ...rest] = (location.hash.slice(1) || "inbox").split("/");
   const arg = decodeURIComponent(rest.join("/"));
   set(app, shell(view, html`<div class="card"><p class="muted">Loading…</p></div>`));
@@ -90,12 +100,51 @@ async function render() {
 }
 window.addEventListener("hashchange", render);
 
+/* ---------- "Allow Claude?" (the Claude app connecting; see oauth.ts on the server) ---------- */
+// The server signs the request (10 minutes, can't be altered); the portal just
+// passes it back with the person's answer.
+const connectRequest = new URLSearchParams(location.search).get("connect");
+const leaveConnect = () => { location.replace(location.pathname + "#setup"); };
+
+async function renderConnect() {
+  const fail = (message) => set(app, html`
+    <div class="card"><h2>Connect Claude</h2><p class="err-msg">${message}</p>
+      <div class="row-actions"><button type="button" class="btn btn-ghost" data-action="connect-leave">Go to the portal</button></div></div>`);
+  let info;
+  try { info = await call("connect_info", { connect: connectRequest }); }
+  catch (error) { return fail(error.message); }
+  set(app, html`
+    <div class="card">
+      <h2>Connect ${info.app}?</h2>
+      <p>${info.app} wants to use the sponsorship system as <strong>${info.email}</strong> (${info.role}).</p>
+      <ul>
+        <li>It can read events, the company library and approved fact sheets.</li>
+        ${RANK[info.role] >= RANK.member ? html`<li>It can save drafts (a Head approves them) and log updates as you.</li>` : html`<li>As a viewer, it can only read.</li>`}
+        <li>It never sees contact details or notes.</li>
+      </ul>
+      <p class="notice">Only click Allow if <strong>you</strong> just clicked Connect in ${info.app}. If someone sent you this link, click Cancel.</p>
+      <div class="row-actions">
+        <button type="button" class="btn btn-primary" data-action="connect-allow">Allow</button>
+        <button type="button" class="btn btn-ghost" data-action="connect-deny">Cancel</button>
+        <span data-msg id="connect-msg"></span>
+      </div>
+      <p class="small muted">You can disconnect it any time under Connect Claude.</p>
+    </div>`);
+}
+
+async function decideConnect(approve) {
+  try {
+    const { redirect } = await call("connect_decide", { connect: connectRequest, approve });
+    location.assign(redirect);
+  } catch (error) { flash(document.getElementById("connect-msg"), false, error.message); }
+}
+
 /* ---------- Sign in ---------- */
 async function renderSignIn() {
   set(app, html`
     <div class="card">
       <h2>Sign in</h2>
-      <p>For the sponsorship team. Sign in with the Google account the President added to the team.</p>
+      <p>For the sponsorship team. Sign in with the Google account the President added to the team.${connectRequest ? " Then you'll be asked to allow Claude to connect." : ""}</p>
       <div class="signin-box" id="gsi"></div>
       <p id="signin-msg"></p>
     </div>`);
@@ -329,7 +378,7 @@ function prospectRow(p) {
             <span data-msg></span>
           </div>` : ""}
         <p><strong>Updates</strong> <span class="small muted">(log one with <code>/log-update</code> in Claude Code)</span></p>
-        ${p.updates.length ? p.updates.map((u) => html`<div class="update">${u.summary}${u.next_step ? html`<br><strong>Next:</strong> ${u.next_step}${u.next_step_date ? ` by ${day(u.next_step_date)}` : ""}` : ""}<br><span class="small muted">${u.author_email} · ${day(u.created_at)}</span></div>`) : html`<p class="small muted">None yet.</p>`}
+        ${p.updates.length ? p.updates.map((u) => html`<div class="update">${u.summary}${u.next_step ? html`<br><strong>Next:</strong> ${u.next_step}${u.next_step_date ? ` by ${day(u.next_step_date)}` : ""}` : ""}<br><span class="small muted">${u.author_email} · ${day(u.happened_on ?? u.created_at)}</span></div>`) : html`<p class="small muted">None yet.</p>`}
       </div>
     </details>`;
 }
@@ -404,7 +453,21 @@ async function viewSetup() {
   const fresh = newToken; newToken = null;
   return html`
     <div class="card">
-      <h2>Connect Claude</h2>
+      <h2>Connect the Claude app</h2>
+      <p>For claude.ai, the Claude desktop app and the phone app. No key to copy: you sign in with Google.</p>
+      <ol>
+        <li>In Claude, open <strong>Settings → Connectors → Add custom connector</strong>.</li>
+        <li>Name it <strong>Resala sponsorship</strong>, and paste this address:
+          <div class="token-box">${API}/mcp</div></li>
+        <li>Click <strong>Connect</strong>. Claude opens this portal: sign in and click <strong>Allow</strong>.</li>
+        <li>Add the sponsorship skills so Claude knows the team's way of working: download
+          ${SKILLS.map((s, i) => html`${i ? ", " : ""}<a href="skills/${s}.zip" download>${s}</a>`)},
+          then upload each in <strong>Settings → Capabilities → Skills</strong>.</li>
+      </ol>
+      <p class="small muted">Using Claude with your organisation's plan? An owner may need to add the connector first.</p>
+    </div>
+    <div class="card">
+      <h2>Connect Claude Code</h2>
       <p>Claude Code on your laptop saves its research here through a personal connection. Make one, then give it to Claude once.</p>
       <ol>
         <li>Install the plugin (once per laptop). In a terminal:
@@ -427,13 +490,13 @@ async function viewSetup() {
     <div class="card">
       <h2>Your connections</h2>
       ${tokens.length ? html`<div class="table-wrap"><table>
-        <thead><tr><th>Laptop</th><th>Made</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+        <thead><tr><th>Connection</th><th>Made</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
         <tbody>${tokens.map((t) => html`<tr>
           <td>${t.label}</td><td>${day(t.created_at)}</td><td>${day(t.last_used_at) || "never"}</td>
           <td>${t.revoked_at ? html`<span class="chip red">revoked</span>` : t.active ? day(t.expires_at) : html`<span class="chip red">expired</span>`}</td>
           <td>${t.active ? html`<button type="button" class="btn btn-ghost" data-action="revoke" data-id="${t.id}">Revoke</button>` : ""}</td></tr>`)}</tbody>
       </table></div>` : html`<p class="empty">None yet.</p>`}
-      <p class="small muted">Lost a laptop? Revoke its connection here; it stops working at once.</p>
+      <p class="small muted">Lost a laptop, or done with a Claude app connection? Revoke it here; it stops working at once.</p>
     </div>`;
 }
 
@@ -513,6 +576,9 @@ const handlers = {
     flash(document.getElementById("copy-msg"), true, "Copied. Paste it into /plugin configure sponsorship@resala-auc.");
   },
   revoke: async (el) => { await call("token_revoke", { id: el.dataset.id }); render(); },
+  "connect-allow": () => decideConnect(true),
+  "connect-deny": () => decideConnect(false),
+  "connect-leave": leaveConnect,
   "save-user": async (el) => {
     const row = el.closest("[data-user]");
     await call("user_save", { email: row.dataset.user, role: row.querySelector('[data-field="role"]').value, active: row.querySelector('[data-field="active"]').checked });

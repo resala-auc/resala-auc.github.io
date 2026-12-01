@@ -43,7 +43,7 @@ const sheet = (domain: string, angle = "Your Ramadan giving, at scale") => ({
 });
 
 async function wipe() {
-  await sql`truncate sp_updates, sp_prospects, sp_fact_sheets, sp_drafts, sp_companies, sp_events, sp_tokens, sp_exports, sp_users cascade`;
+  await sql`truncate sp_updates, sp_prospects, sp_fact_sheets, sp_drafts, sp_companies, sp_events, sp_tokens, sp_exports, sp_rate, sp_oauth_codes, sp_oauth_clients, sp_users cascade`;
   for (const u of [admin, head, member, viewer]) {
     await sql`insert into sp_users (email, name, role) values (${u.email}, ${u.name}, ${u.role})`;
   }
@@ -83,15 +83,22 @@ async function portal(caller: Caller, action: string, body: Record<string, unkno
 
 Deno.test({ name: "API roles cannot read sp_* tables (RLS + revoked grants)", ...opts, fn: async () => {
   await wipe();
-  for (const role of ["anon", "authenticated"]) {
-    await assertRejects(
-      () => sql.begin(async (tx) => {
-        await tx.unsafe(`set local role ${role}`);
-        await tx`select * from sp_users`;
-      }),
-      Error,
-      "permission denied",
-    );
+  // Every sp_* table, including ones added by later migrations.
+  const tables = (await sql`select tablename from pg_tables where schemaname = 'public' and tablename like 'sp\_%'`).map((r) => r.tablename);
+  assert(tables.length >= 10, tables.join());
+  for (const table of tables) {
+    const [{ rls }] = await sql`select relrowsecurity as rls from pg_class where oid = ${`public.${table}`}::regclass`;
+    assert(rls, `${table} has row-level security off`);
+    for (const role of ["anon", "authenticated"]) {
+      await assertRejects(
+        () => sql.begin(async (tx) => {
+          await tx.unsafe(`set local role ${role}`);
+          await tx.unsafe(`select * from ${table}`);
+        }),
+        Error,
+        "permission denied",
+      );
+    }
   }
   // And through Supabase's REST API with the public key.
   const rest = Deno.env.get("SPONSORSHIP_TEST_REST_URL");
@@ -306,6 +313,176 @@ Deno.test({ name: "Review fixes: reject reasons, edit+untick, domain swap, archi
   assertEquals([bm.name, bm.archived], ["Banque Misr (team name)", true]);
   const bmSheet = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: sheet("banquemisr.com") });
   await assertRejects(() => approveDraft(sql, head, bmSheet.value.draft_id, {}, 90), Error, "archived");
+}});
+
+Deno.test({ name: "Limits: saves, reads, new events, sign-in, and the conversation date", ...opts, fn: async () => {
+  await wipe();
+  const token = await tokenFor(member);
+  const slug = (await tool(token, "save_event_brief", { brief })).value.event_slug;
+
+  // Saves per minute: the 31st in the same minute is refused with a readable message.
+  await sql`insert into sp_rate (bucket, window_start, hits) values (${`save|minute|${member.email}`}, date_trunc('minute', now()), 29)
+            on conflict (bucket, window_start) do update set hits = 29`;
+  assert(!(await tool(token, "save_event_brief", { event_slug: slug, brief })).isError);
+  const over = await tool(token, "save_event_brief", { event_slug: slug, brief });
+  assert(over.isError); assertStringIncludes(over.text, "30 saves in a minute");
+  // Reads have their own, bigger allowance, and other people are unaffected.
+  assert(!(await tool(token, "list_events")).isError);
+  assert(!(await tool(await tokenFor(head), "save_event_brief", { event_slug: slug, brief })).isError);
+  await sql`delete from sp_rate`;
+
+  // New events per person per day.
+  for (let i = 2; i <= 5; i++) assert(!(await tool(token, "save_event_brief", { brief: { ...brief, title: `Event ${i}` } })).isError);
+  const sixth = await tool(token, "save_event_brief", { brief: { ...brief, title: "Event 6" } });
+  assert(sixth.isError); assertStringIncludes(sixth.text, "5 new events");
+
+  // Sign-in attempts per IP: the 61st in a minute gets 429.
+  const attempt = () => serve(new Request("http://localhost/sponsorship-api/portal", {
+    method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" },
+    body: JSON.stringify({ action: "signin", credential: "x.y.z" }),
+  }));
+  for (let i = 0; i < 60; i++) assertEquals((await attempt()).status, 403);
+  const blocked = await attempt();
+  assertEquals(blocked.status, 429); assertEquals(blocked.headers.get("retry-after"), "60");
+
+  // An old conversation keeps its date and never moves "last contact" backwards.
+  const list = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [prospect("CIB", "cibeg.com")] } });
+  await approveDraft(sql, head, list.value.draft_id, {}, 90);
+  const log = (update: Record<string, unknown>) => tool(token, "save_update", { event_slug: slug, domain: "cibeg.com", update });
+  assert(!(await log({ summary: "Call went well.", happened_on: "2026-11-20" })).isError);
+  assertEquals(String((await sql`select last_contact::text as d from sp_prospects`)[0].d), "2026-11-20");
+  assert(!(await log({ summary: "Older WhatsApp thread.", happened_on: "2026-11-02" })).isError);
+  assertEquals(String((await sql`select last_contact::text as d from sp_prospects`)[0].d), "2026-11-20");
+  const future = await log({ summary: "Not yet.", happened_on: "2999-01-01" });
+  assert(future.isError); assertStringIncludes(future.text, "future");
+  const event = (await tool(token, "get_event", { event_slug: slug })).value;
+  assertEquals([event.prospects[0].last_update, event.prospects[0].last_update_on], ["Call went well.", "2026-11-20"]);
+}});
+
+Deno.test({ name: "Claude app connection: discovery, register, allow, token, refresh, revoke", ...opts, fn: async () => {
+  await wipe();
+  const BASE = "http://localhost/sponsorship-api";
+  const get = (path: string) => serve(new Request(`${BASE}${path}`));
+  const post = (path: string, body: Record<string, unknown>, form = false) => serve(new Request(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "content-type": form ? "application/x-www-form-urlencoded" : "application/json" },
+    body: form ? new URLSearchParams(body as Record<string, string>).toString() : JSON.stringify(body),
+  }));
+  const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  // 1. No token: 401 that points at the metadata.
+  const unauth = await serve(new Request(`${BASE}/mcp`, { method: "POST", body: "{}" }));
+  assertEquals(unauth.status, 401);
+  assertStringIncludes(unauth.headers.get("www-authenticate") ?? "", `resource_metadata="${BASE}/.well-known/oauth-protected-resource"`);
+  const prm = await (await get("/.well-known/oauth-protected-resource")).json();
+  assertEquals([prm.resource, prm.authorization_servers[0]], [`${BASE}/mcp`, BASE]);
+  for (const path of ["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"]) {
+    const meta = await (await get(path)).json();
+    assertEquals(meta.issuer, BASE);
+    assertEquals(meta.code_challenge_methods_supported, ["S256"]);
+    assertEquals(meta.token_endpoint, `${BASE}/oauth/token`);
+  }
+
+  // 2. Registration: only Claude's own callbacks.
+  const evil = await post("/oauth/register", { redirect_uris: ["https://evil.example/cb"], client_name: "x" });
+  assertEquals([evil.status, (await evil.json()).error], [400, "invalid_redirect_uri"]);
+  const callback = "https://claude.ai/api/mcp/auth_callback";
+  const reg = await post("/oauth/register", { redirect_uris: [callback], client_name: "Claude", token_endpoint_auth_method: "none" });
+  assertEquals(reg.status, 201);
+  const { client_id } = await reg.json();
+
+  // 3. Authorize: PKCE required; a wrong redirect gets a page, never a redirect.
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const codeChallenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  const authorize = (extra: Record<string, string>) => serve(new Request(`${BASE}/oauth/authorize?${new URLSearchParams({
+    response_type: "code", client_id, redirect_uri: callback, code_challenge: codeChallenge, code_challenge_method: "S256",
+    state: "st8", resource: `${BASE}/mcp`, ...extra,
+  })}`, { redirect: "manual" }));
+  const noPkce = await authorize({ code_challenge_method: "plain" });
+  assertEquals(noPkce.status, 302);
+  assertStringIncludes(noPkce.headers.get("location")!, "error=invalid_request");
+  assertEquals((await authorize({ redirect_uri: "https://evil.example/cb" })).status, 400);
+  const toPortal = await authorize({});
+  const portalUrl = new URL(toPortal.headers.get("location")!);
+  assertEquals(portalUrl.origin + portalUrl.pathname, "https://resala-auc.github.io/sponsorship/");
+  const connect = portalUrl.searchParams.get("connect")!;
+  assert(connect.startsWith("cn1."));
+
+  // 4. The person allows it in the portal; the browser goes back to Claude with a code.
+  assertEquals((await portal(member, "connect_info", { connect })).body.app, "Claude app");
+  const denied = (await portal(member, "connect_decide", { connect, approve: false })).body;
+  assertStringIncludes(denied.redirect, "error=access_denied");
+  // The request is signed: altering it (e.g. another redirect) or letting it expire is refused.
+  const [v, body, sig] = connect.split(".");
+  const altered = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(body.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
+  const forged = `${v}.${b64url(new TextEncoder().encode(JSON.stringify({ ...altered, redirect_uri: "https://evil.example/cb" })))}.${sig}`;
+  assertEquals((await portal(member, "connect_decide", { connect: forged, approve: true })).status, 400);
+  const { signSessionToken } = await import("../../_shared/google-auth.ts");
+  const stale = await signSessionToken("cn1", { ...altered, exp: Date.now() - 1000 }, SECRET);
+  const expired = await portal(member, "connect_decide", { connect: stale, approve: true });
+  assertEquals(expired.status, 400); assertStringIncludes(expired.body.error, "expired");
+  const allowed = new URL((await portal(member, "connect_decide", { connect, approve: true })).body.redirect);
+  assertEquals([allowed.origin + allowed.pathname, allowed.searchParams.get("state"), allowed.searchParams.get("iss")], [callback, "st8", BASE]);
+  const code = allowed.searchParams.get("code")!;
+
+  // 5. Token: wrong PKCE secret refused (code still usable), right one works once.
+  const exchange = (v: string) => post("/oauth/token", { grant_type: "authorization_code", code, code_verifier: v, client_id, redirect_uri: callback }, true);
+  assertEquals((await (await exchange("x".repeat(43))).json()).error, "invalid_grant");
+  const tokens = await (await exchange(verifier)).json();
+  assertEquals([tokens.token_type, tokens.expires_in], ["Bearer", 3600]);
+  assertEquals((await (await exchange(verifier)).json()).error, "invalid_grant");
+
+  // 6. The access token works on the connector, as the person who allowed it.
+  assertEquals((await tool(tokens.access_token, "whoami")).value.email, member.email);
+  const listed = (await portal(member, "tokens")).body as Array<{ kind: string; active: boolean }>;
+  assertEquals(listed.filter((t: { kind: string; active: boolean }) => t.kind === "app" && t.active).length, 1);
+
+  // 7. Refresh rotates both tokens; the old ones stop working.
+  const refresh = (r: string) => post("/oauth/token", { grant_type: "refresh_token", refresh_token: r, client_id }, true);
+  const next = await (await refresh(tokens.refresh_token)).json();
+  assert(next.access_token && next.access_token !== tokens.access_token);
+  assertEquals((await refresh(tokens.refresh_token)).status, 400);
+  assertEquals((await mcp(tokens.access_token, "tools/list")).status, 401);
+  assertEquals((await tool(next.access_token, "whoami")).value.email, member.email);
+
+  // 7b. Fields that aren't strings are treated as missing, not a server error.
+  const odd = await serve(new Request(`${BASE}/oauth/token`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ grant_type: "authorization_code", code: {}, code_verifier: 1, client_id }),
+  }));
+  assertEquals([odd.status, (await odd.json()).error], [400, "invalid_request"]);
+
+  // 7c. An old refresh token showing up later means it was copied: the connection is shut.
+  const third = await (await refresh(next.refresh_token)).json();
+  assertEquals((await refresh(next.refresh_token)).status, 400); // a quick repeat: just refused
+  assertEquals((await tool(third.access_token, "whoami")).value.email, member.email);
+  await sql`update sp_tokens set rotated_at = now() - interval '5 minutes' where kind = 'app'`;
+  const reuse = await refresh(next.refresh_token);
+  assertStringIncludes((await reuse.json()).error_description, "two places");
+  assertEquals((await mcp(third.access_token, "tools/list")).status, 401);
+  assertEquals((await refresh(third.refresh_token)).status, 400);
+
+  // Connect again for the revoke check below.
+  const again = await (await authorize({})).headers.get("location")!;
+  const code2 = new URL((await portal(member, "connect_decide", { connect: new URL(again).searchParams.get("connect"), approve: true })).body.redirect).searchParams.get("code")!;
+  const fresh = await (await post("/oauth/token", { grant_type: "authorization_code", code: code2, code_verifier: verifier, client_id, redirect_uri: callback }, true)).json();
+  assert(fresh.access_token);
+
+  // 8. Revoking in the portal ends it, refresh included.
+  const appToken = (await portal(member, "tokens")).body.find((t: { kind: string; active: boolean }) => t.kind === "app" && t.active);
+  assertEquals(appToken.label, "Claude app");
+  assertEquals((await portal(member, "token_revoke", { id: appToken.id })).status, 200);
+  assertEquals((await mcp(fresh.access_token, "tools/list")).status, 401);
+  assertEquals((await refresh(fresh.refresh_token)).status, 400);
+
+  // 9. Claude Code's local callback may come back on another port.
+  const local = await (await post("/oauth/register", { redirect_uris: ["http://localhost:33418/callback"] })).json();
+  const localAuth = await serve(new Request(`${BASE}/oauth/authorize?${new URLSearchParams({
+    response_type: "code", client_id: local.client_id, redirect_uri: "http://localhost:40001/callback",
+    code_challenge: codeChallenge, code_challenge_method: "S256",
+  })}`, { redirect: "manual" }));
+  assertEquals(localAuth.status, 302);
+  assertStringIncludes(localAuth.headers.get("location")!, "resala-auc.github.io");
 }});
 
 Deno.test("buildMirror only has whitelisted columns", () => {

@@ -1,7 +1,7 @@
 // Read-only Google Sheet mirror of the pipeline, for people who live in Sheets.
 // It NEVER includes contact details or notes. The database stays the source of
 // truth; the mirror is overwritten on every run (nightly, or a portal button).
-import { b64urlFromBytes } from "./auth.ts";
+import { googleAccessToken } from "../../_shared/google-auth.ts";
 import type { Row, Sql } from "./db.ts";
 import { InputError } from "./text.ts";
 
@@ -52,7 +52,7 @@ export async function loadMirror(sql: Sql): Promise<Tabs> {
     join sp_events e on e.id = p.event_id and not e.archived
     join sp_companies c on c.id = p.company_id
     left join lateral (select next_step, next_step_date from sp_updates x
-                       where x.prospect_id = p.id order by created_at desc limit 1) u on true
+                       where x.prospect_id = p.id order by happened_on desc, created_at desc limit 1) u on true
     order by e.created_at desc, p.fit_score desc nulls last, c.name`;
   const companies = await sql`
     select c.name, c.domain, c.sector, c.previously_sponsored, f.verified_at, (f.stale_after < now()) as stale
@@ -63,44 +63,9 @@ export async function loadMirror(sql: Sql): Promise<Tabs> {
   return buildMirror(events, prospects, companies);
 }
 
-/* ---------- Google service account (copied from functions/submit) ---------- */
+/* ---------- Google service account (shared with submit) ---------- */
 
-function credentials(): { clientEmail: string; privateKey: string } {
-  const raw = Deno.env.get("GOOGLE_SERVICE_ACCOUNT_KEY") ?? "";
-  if (raw) {
-    const text = raw.trim().startsWith("{") ? raw : new TextDecoder().decode(Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)));
-    const parsed = JSON.parse(text);
-    if (parsed.client_email && parsed.private_key) return { clientEmail: parsed.client_email, privateKey: parsed.private_key };
-  }
-  const email = Deno.env.get("GOOGLE_CLIENT_EMAIL") ?? "";
-  const key = Deno.env.get("GOOGLE_PRIVATE_KEY") ?? "";
-  if (email && key) return { clientEmail: email, privateKey: key.replace(/\\n/g, "\n") };
-  throw new Error("Google service account credentials are not configured.");
-}
-
-async function accessToken(): Promise<string> {
-  const { clientEmail, privateKey } = credentials();
-  const now = Math.floor(Date.now() / 1000);
-  const enc = (value: unknown) => b64urlFromBytes(new TextEncoder().encode(JSON.stringify(value)));
-  const unsigned = `${enc({ alg: "RS256", typ: "JWT" })}.${enc({
-    iss: clientEmail, scope: "https://www.googleapis.com/auth/spreadsheets",
-    aud: "https://oauth2.googleapis.com/token", exp: now + 3600, iat: now,
-  })}`;
-  const der = Uint8Array.from(
-    atob(privateKey.replace(/-----(BEGIN|END) PRIVATE KEY-----/g, "").replace(/\s/g, "")),
-    (c) => c.charCodeAt(0),
-  );
-  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-  const signature = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned)));
-  const response = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${b64urlFromBytes(signature)}` }),
-  });
-  const body = await response.json();
-  if (!response.ok || !body.access_token) throw new Error(`Google auth failed (${response.status}).`);
-  return body.access_token;
-}
+const accessToken = () => googleAccessToken(["https://www.googleapis.com/auth/spreadsheets"]);
 
 async function sheets(token: string, path: string, init: RequestInit = {}): Promise<Row> {
   const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${path}`, {

@@ -2,6 +2,7 @@
 // details or notes: those live only in the portal.
 import { type Caller, requireRole } from "./auth.ts";
 import type { Row, Sql, Tx } from "./db.ts";
+import { NEW_EVENTS_PER_DAY } from "./limits.ts";
 import { checkDraft, type DraftKind, Update } from "./schemas.ts";
 import { InputError, normalizeDomain, slugify, stripContacts } from "./text.ts";
 
@@ -31,13 +32,13 @@ export async function getEvent(sql: Sql, slug: string): Promise<Row> {
     select c.name, c.domain, c.sector, c.previously_sponsored, p.fit_score, p.why_fit, p.sponsor_type,
            p.angle, p.stage, p.proposed_stage, p.owner_email, p.last_contact,
            fs.verified_at as fact_sheet_verified_at, (fs.stale_after < now()) as fact_sheet_stale,
-           u.summary as last_update, u.next_step, u.next_step_date, u.created_at as last_update_at
+           u.summary as last_update, u.next_step, u.next_step_date, u.happened_on::text as last_update_on
     from sp_prospects p
     join sp_companies c on c.id = p.company_id
     left join lateral (select verified_at, stale_after from sp_fact_sheets f
                        where f.company_id = c.id order by verified_at desc limit 1) fs on true
-    left join lateral (select summary, next_step, next_step_date, created_at from sp_updates x
-                       where x.prospect_id = p.id order by created_at desc limit 1) u on true
+    left join lateral (select summary, next_step, next_step_date, happened_on from sp_updates x
+                       where x.prospect_id = p.id order by happened_on desc, created_at desc limit 1) u on true
     where p.event_id = ${event.id}
     order by p.fit_score desc nulls last, c.name`;
   return {
@@ -130,6 +131,14 @@ export async function saveEventBrief(sql: Sql, caller: Caller, brief: unknown, s
     if (event?.archived) throw new InputError(`The event "${eventSlug}" is archived. Pick another name.`);
     if (!event) {
       if (slug && slug !== slugify(slug)) throw new InputError(`Event names use lowercase words and dashes, e.g. "${slugify(slug)}".`);
+      // One at a time per person, so parallel saves can't slip past the daily cap.
+      await tx`select pg_advisory_xact_lock(hashtext(${`events|${caller.email}`}))`;
+      const [{ started }] = await tx`
+        select count(*)::int as started from sp_events
+        where owner_email = ${caller.email} and created_at > now() - interval '1 day'`;
+      if (started >= NEW_EVENTS_PER_DAY) {
+        throw new InputError(`You've started ${NEW_EVENTS_PER_DAY} new events in the last day, the most allowed. Use an existing event (list_events) or try again tomorrow.`);
+      }
       // Two people starting the same event at once: the second reuses the first's row.
       await tx`
         insert into sp_events (slug, title, owner_email) values (${eventSlug}, ${value.title}, ${caller.email})
@@ -212,19 +221,23 @@ export async function saveUpdate(
   const nextStep = stripContacts(parsed.data.next_step);
   const removed = summary !== parsed.data.summary || nextStep !== parsed.data.next_step;
   const key = normalizeDomain(domain);
+  const happened = parsed.data.happened_on ?? null;
   return await sql.begin(async (tx: Tx) => {
+    const [{ today }] = await tx`select ((now() at time zone 'Africa/Cairo')::date)::text as today`;
+    if (happened && happened > today) throw new InputError(`happened_on (${happened}) is in the future. Use the date the conversation took place.`);
     const event = await eventBySlug(tx, slug);
     const [prospect] = await tx`
       select p.id from sp_prospects p join sp_companies c on c.id = p.company_id
       where p.event_id = ${event.id} and c.domain = ${key}`;
     if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
     await tx`
-      insert into sp_updates (prospect_id, author_email, summary, next_step, next_step_date, proposed_stage)
+      insert into sp_updates (prospect_id, author_email, summary, next_step, next_step_date, proposed_stage, happened_on)
       values (${prospect.id}, ${caller.email}, ${summary}, ${nextStep}, ${parsed.data.next_step_date ?? null},
-              ${parsed.data.proposed_stage ?? null})`;
+              ${parsed.data.proposed_stage ?? null}, ${happened ?? today})`;
+    // An older conversation logged late never moves "last contact" backwards.
     await tx`
       update sp_prospects
-      set last_contact = (now() at time zone 'Africa/Cairo')::date, updated_at = now(),
+      set last_contact = greatest(last_contact, ${happened ?? today}::date), updated_at = now(),
           proposed_stage = coalesce(${parsed.data.proposed_stage ?? null}, proposed_stage)
       where id = ${prospect.id}`;
     const stage = parsed.data.proposed_stage ? ` The stage change to "${parsed.data.proposed_stage}" waits for the owner or a Head to accept it.` : "";

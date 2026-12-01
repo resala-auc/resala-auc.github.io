@@ -3,6 +3,7 @@ import { build as viteBuild } from "vite";
 import { renderPage } from "../src/render.mjs";
 import { renderRoleGuideIndexPage, renderRoleGuidePage } from "../src/role-guide-page.mjs";
 import { cycleRoleGuides } from "../src/committee-display.mjs";
+import { zipSkills } from "./zip-skills.mjs";
 import { renderWorldCupPage } from "../src/world-cup-page.ts";
 
 await rm("dist", { recursive: true, force: true });
@@ -39,6 +40,8 @@ await cp("board-continuity-dashboard", "dist/board-continuity-dashboard", { recu
 await cp("event-reports", "dist/event-reports", { recursive: true });
 await cp("event-reports-dashboard", "dist/event-reports-dashboard", { recursive: true });
 await cp("sponsorship", "dist/sponsorship", { recursive: true });
+// The sponsorship skills as uploads for the Claude app (Settings -> Capabilities -> Skills).
+await zipSkills("plugins/sponsorship/skills", "dist/sponsorship/skills");
 // Styles shared by the forms above and by the two leadership dashboards.
 await cp("forms.css", "dist/forms.css");
 await cp("dashboard.css", "dist/dashboard.css");

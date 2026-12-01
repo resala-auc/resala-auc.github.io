@@ -18,7 +18,14 @@ How it flows: `/event-brief` → Head approves → `/prospect-list` → Head app
 (unticks weak ones) → `/fact-sheet` → Head checks sources and approves → the team
 reaches out and logs each conversation with `/log-update`.
 
-## What you need
+## Two ways to connect
+
+- **The Claude app** (claude.ai, the desktop app, or your phone): no install, sign in
+  with Google. See [Connect the Claude app](#connect-the-claude-app) below.
+- **Claude Code** (the terminal app): installs the plugin with slash commands like
+  `/prospect-list`. The steps right below.
+
+## What you need (Claude Code)
 
 - **Claude Code** (the terminal app). Install it from https://claude.ai/code
 - **A Claude Pro or Max plan.** The research uses Claude's web search.
@@ -52,6 +59,20 @@ reaches out and logs each conversation with `/log-update`.
 The connection is stored in your computer's secure credential store. **Never paste
 it into a Claude chat.** If you do, revoke it on the Connect Claude page and make a
 new one. Connections last 90 days; lost a laptop? Revoke its connection there.
+
+## Connect the Claude app
+
+1. In Claude, open **Settings → Connectors → Add custom connector**.
+2. Name it **Resala sponsorship** and use this address:
+   `https://upnmxdgqdkvgzfwqaicb.supabase.co/functions/v1/sponsorship-api/mcp`
+3. Click **Connect**. The portal opens: sign in with Google and click **Allow**.
+4. Download the skills from the portal's **Connect Claude** page (event-brief,
+   prospect-list, fact-sheet, log-update) and upload each in **Settings →
+   Capabilities → Skills**. Then ask Claude things like "build a prospect list for
+   Ramadan Packs 2027".
+
+The connection renews itself; it ends if you revoke it on the Connect Claude page, if
+the President removes you, or after 90 days without use.
 
 ## Rules the skills follow, and you should too
 
@@ -88,6 +109,7 @@ Then restart Claude Code.
 | "connection is missing, expired or revoked" | Make a new connection in the portal, `/plugin configure sponsorship@resala-auc`, restart |
 | "Only a Head… can" | Your role doesn't allow that; ask the President |
 | "switched off for maintenance" | The system is paused; try later |
+| "That's 30 saves in a minute" (or 300 a day, or 5 new events) | A safety limit against runaway sessions; wait and retry. Normal work never hits it |
 | Claude can't search the web | Check that your plan is Pro or Max |
 
 ---
@@ -98,7 +120,24 @@ Then restart Claude Code.
 `supabase/functions/sponsorship-api/` (one Supabase Edge Function: the portal API,
 the Claude connector at `/mcp`, and the nightly Sheet copy). Database:
 `supabase/migrations/20261201000000_sponsorship.sql` (tables `sp_*`, row-level
-security on with no policies; only the function can read them).
+security on with no policies; only the function can read them), plus Phase 2's
+`20261202000000_sponsorship_limits.sql` (usage counters, conversation dates) and
+`20261202000100_sponsorship_app_connect.sql` (Claude app connections).
+Google sign-in, sessions and the service-account login live in
+`supabase/functions/_shared/google-auth.ts`, shared with the `submit` function;
+`_shared/shared.test.ts` pins them to submit's original behaviour.
+
+**Claude app connections (OAuth 2.1).** `lib/oauth.ts`. Claude finds the sign-in
+through the 401's `resource_metadata` header, registers itself, sends the person to
+the portal (`?connect=...`) to sign in and click Allow, and swaps the one-time code
+(with PKCE) for a 1-hour access token plus a rotating 90-day refresh token. Codes can
+only go back to `https://claude.ai/api/mcp/auth_callback` (or `claude.com`) or a
+Claude Code `http://localhost/callback`. App connections are `sp_tokens` rows with
+`kind = 'app'`; they show and revoke on the Connect Claude page like keys.
+
+**Limits** (`lib/limits.ts`): per person 30 saves a minute and 300 a day, 120 reads a
+minute, 5 new events a day; per IP 20 sign-ins and 30 connection requests a minute.
+Counters live in `sp_rate`; the nightly job prunes them.
 
 **First deploy** (once):
 1. `supabase db push` (applies the migration).
@@ -116,7 +155,11 @@ security on with no policies; only the function can read them).
 **Kill switch.** `supabase secrets set SPONSORSHIP_API_DISABLED=true` stops the
 portal API and the connector at once (set it back to `false` to resume).
 
+**Later deploys.** `supabase db push`, then `supabase functions deploy sponsorship-api`
+(and `submit` too when `_shared/` changed), then push to `main`.
+
 **Tests.** Unit: `deno test --no-config supabase/functions/sponsorship-api/tests/unit.test.ts`.
+Shared helpers: `deno test --no-config -A supabase/functions/_shared/shared.test.ts`.
 Integration (needs `supabase start`):
 `SPONSORSHIP_TEST_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres deno test --no-config -A supabase/functions/sponsorship-api/tests/integration.test.ts`.
 CI runs both (`.github/workflows/sponsorship-tests.yml`).
