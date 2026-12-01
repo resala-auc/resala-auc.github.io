@@ -1,0 +1,129 @@
+// A head approves or rejects a draft. Each approval is ONE transaction: it
+// claims the draft (only if it is still awaiting approval, so two heads
+// clicking at once cannot both apply it) and writes everything it implies.
+import { type Caller, requireRole } from "./auth.ts";
+import type { Row, Sql, Tx } from "./db.ts";
+import { checkDraft, type DraftKind } from "./schemas.ts";
+import { InputError, normalizeDomain } from "./text.ts";
+
+export type ApproveOptions = {
+  /** The head's edited version of the payload, if they changed anything. */
+  payload?: unknown;
+  /** prospect_list only: positions (0-based) of prospects the head unticked. */
+  remove?: number[];
+};
+
+function canonical(kind: DraftKind, payload: unknown) {
+  const checked = checkDraft(kind, payload);
+  if (!checked.ok) throw new InputError(checked.error);
+  // deno-lint-ignore no-explicit-any
+  return checked.value as any;
+}
+
+async function claim(tx: Tx, caller: Caller, id: string, status: "approved" | "rejected", reason = ""): Promise<Row> {
+  const [draft] = await tx`
+    update sp_drafts
+    set status = ${status}, reviewed_by = ${caller.email}, reviewed_at = now(), reject_reason = ${reason}
+    where id = ${id} and status = 'awaiting_approval'
+    returning *`;
+  if (draft) return draft;
+  const [existing] = await tx`select status, reviewed_by from sp_drafts where id = ${id}`;
+  if (!existing) throw new InputError("That draft does not exist.");
+  const who = existing.reviewed_by ? ` by ${existing.reviewed_by}` : "";
+  throw new InputError(
+    existing.status === "superseded"
+      ? "A newer version of this draft was saved, so this one was replaced. Review the newer one."
+      : `This draft was already ${existing.status}${who}.`,
+  );
+}
+
+/** Adds the company to the library (or refreshes it) as approved. */
+async function approveCompany(
+  tx: Tx, c: { name: string; domain: string; sector: string; previously_sponsored?: boolean },
+): Promise<string> {
+  const [row] = await tx`
+    insert into sp_companies (name, domain, sector, previously_sponsored, approved)
+    values (${c.name}, ${c.domain}, ${c.sector}, ${c.previously_sponsored ?? false}, true)
+    on conflict (domain) do update set
+      name = excluded.name, sector = excluded.sector, approved = true, archived = false,
+      previously_sponsored = sp_companies.previously_sponsored or excluded.previously_sponsored
+    returning id`;
+  return row.id;
+}
+
+async function setAngle(tx: Tx, eventId: string, companyId: string, angle: string): Promise<void> {
+  await tx`
+    insert into sp_prospects (event_id, company_id, angle) values (${eventId}, ${companyId}, ${angle})
+    on conflict (event_id, company_id) do update set angle = excluded.angle, updated_at = now()`;
+}
+
+export async function approveDraft(
+  sql: Sql, caller: Caller, id: string, options: ApproveOptions, staleDays: number,
+): Promise<{ approved: true; kind: DraftKind; message: string }> {
+  requireRole(caller, "head", "approve drafts");
+  return await sql.begin(async (tx: Tx) => {
+    const draft = await claim(tx, caller, id, "approved");
+    const kind = draft.kind as DraftKind;
+    const original = canonical(kind, draft.payload);
+    let payload = options.payload === undefined ? original : canonical(kind, options.payload);
+    const edited = JSON.stringify(payload) !== JSON.stringify(original);
+
+    let removed = 0;
+    let message = "";
+    if (kind === "prospect_list") {
+      const drop = new Set((options.remove ?? []).filter((i) => Number.isInteger(i)));
+      // deno-lint-ignore no-explicit-any
+      const kept = payload.prospects.filter((_: any, i: number) => !drop.has(i));
+      removed = payload.prospects.length - kept.length;
+      if (!kept.length) throw new InputError("Every prospect was unticked. Reject the list instead.");
+      payload = { ...payload, prospects: kept };
+      const seen = new Set<string>();
+      for (const p of kept) {
+        const domain = normalizeDomain(p.domain);
+        if (seen.has(domain)) continue; // same company twice: keep the first
+        seen.add(domain);
+        const companyId = await approveCompany(tx, { ...p, domain });
+        await tx`
+          insert into sp_prospects (event_id, company_id, fit_score, why_fit, sponsor_type)
+          values (${draft.event_id}, ${companyId}, ${p.fit_score}, ${p.why_fit}, ${p.sponsor_type})
+          on conflict (event_id, company_id) do update set
+            fit_score = excluded.fit_score, why_fit = excluded.why_fit,
+            sponsor_type = excluded.sponsor_type, updated_at = now()`;
+      }
+      message = `Approved ${seen.size} prospects${removed ? ` (${removed} removed)` : ""}.`;
+    } else if (kind === "event_brief") {
+      await tx`update sp_events set brief = ${tx.json(payload)}, title = ${payload.title} where id = ${draft.event_id}`;
+      message = "Approved the event brief.";
+    } else if (kind === "fact_sheet") {
+      const domain = normalizeDomain(payload.domain);
+      const companyId = await approveCompany(tx, { name: payload.company, domain, sector: payload.sector });
+      const { angle_for_this_event, angle_source_urls: _urls, ...facts } = payload;
+      // id = draft id: a retried approval cannot add a second sheet.
+      await tx`
+        insert into sp_fact_sheets (id, company_id, sheet, verified_by, stale_after)
+        values (${draft.id}, ${companyId}, ${tx.json({ ...facts, domain })}, ${caller.email},
+                now() + make_interval(days => ${staleDays}))
+        on conflict (id) do nothing`;
+      await setAngle(tx, draft.event_id, companyId, angle_for_this_event);
+      message = `Approved the fact sheet for ${domain}. It stays current for ${staleDays} days.`;
+    } else if (kind === "prospect_angle") {
+      if (!draft.company_id) throw new InputError("This angle is not linked to a company.");
+      await tx`update sp_companies set approved = true, archived = false where id = ${draft.company_id}`;
+      await setAngle(tx, draft.event_id, draft.company_id, payload.angle);
+      message = "Approved the angle.";
+    }
+
+    await tx`
+      update sp_drafts set approved_payload = ${tx.json(payload)}, edited = ${edited}, removed_count = ${removed}
+      where id = ${draft.id}`;
+    return { approved: true, kind, message };
+  });
+}
+
+export async function rejectDraft(sql: Sql, caller: Caller, id: string, reason: string): Promise<{ rejected: true }> {
+  requireRole(caller, "head", "reject drafts");
+  const why = String(reason ?? "").trim().slice(0, 1000);
+  if (!why) throw new InputError("Say why, so whoever runs Claude next can fix it.");
+  await sql.begin((tx: Tx) => claim(tx, caller, id, "rejected", why));
+  return { rejected: true };
+}

@@ -1,8 +1,14 @@
 {
   "name": "sponsorship",
-  "version": "0.1.0",
-  "description": "Sponsorship agent skills for Resala AUC. Phase 0: prospect-list and fact-sheet, saving results as local files for the Fundraising Head to grade.",
-  "author": {
-    "name": "Resala AUC"
+  "version": "0.2.0",
+  "description": "Resala AUC sponsorship agent: event briefs, sponsor prospect lists, sourced fact sheets and conversation logs, saved to the team's portal for a Head to approve.",
+  "author": { "name": "Resala AUC" },
+  "userConfig": {
+    "connection_token": {
+      "type": "string",
+      "title": "Sponsorship connection",
+      "description": "Your personal connection from the sponsorship portal (Connect Claude page). Starts with rsp_. Stored in your computer's secure credential store.",
+      "sensitive": true
+    }
   }
 }

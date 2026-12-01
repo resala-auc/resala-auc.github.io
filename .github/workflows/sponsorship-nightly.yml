@@ -1,0 +1,25 @@
+name: Sponsorship nightly
+
+# Refreshes the read-only Google Sheet copy of the sponsorship pipeline
+# (no contacts or notes). Also keeps the function warm.
+# Needs the repo secret SPONSORSHIP_CRON_SECRET (same value as the function's).
+on:
+  schedule:
+    - cron: "0 1 * * *" # 03:00 Cairo
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Update the Sheet copy
+        env:
+          CRON_SECRET: ${{ secrets.SPONSORSHIP_CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "SPONSORSHIP_CRON_SECRET is not set; skipping."; exit 0; fi
+          curl --fail-with-body -sS -X POST \
+            -H "x-cron-secret: $CRON_SECRET" \
+            https://upnmxdgqdkvgzfwqaicb.supabase.co/functions/v1/sponsorship-api/cron/export

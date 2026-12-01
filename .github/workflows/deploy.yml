@@ -31,6 +31,8 @@ jobs:
           deno-version: v2.x
       - name: Test event report rules
         run: deno test --no-config supabase/functions/submit/event-reports.test.ts
+      - name: Test sponsorship rules
+        run: deno test --no-config supabase/functions/sponsorship-api/tests/unit.test.ts
       - name: Build
         run: npm run build
       - name: Configure GitHub Pages

@@ -38,6 +38,7 @@ await cp("board-continuity-dashboard", "dist/board-continuity-dashboard", { recu
 // Each committee's Directors write their event reports; the dashboard is the handover.
 await cp("event-reports", "dist/event-reports", { recursive: true });
 await cp("event-reports-dashboard", "dist/event-reports-dashboard", { recursive: true });
+await cp("sponsorship", "dist/sponsorship", { recursive: true });
 // Styles shared by the forms above and by the two leadership dashboards.
 await cp("forms.css", "dist/forms.css");
 await cp("dashboard.css", "dist/dashboard.css");

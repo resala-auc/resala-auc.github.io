@@ -1,0 +1,226 @@
+// What the Claude connector can read and save. Nothing here returns contact
+// details or notes: those live only in the portal.
+import { type Caller, requireRole } from "./auth.ts";
+import type { Row, Sql, Tx } from "./db.ts";
+import { checkDraft, type DraftKind, Update } from "./schemas.ts";
+import { InputError, normalizeDomain, slugify, stripContacts } from "./text.ts";
+
+/* ---------- Reads ---------- */
+
+export async function listEvents(sql: Sql): Promise<Row[]> {
+  return await sql`
+    select e.slug, e.title, e.event_date, e.status, e.brief is not null as has_brief,
+           (select count(*)::int from sp_prospects p where p.event_id = e.id) as prospects,
+           (select count(*)::int from sp_drafts d where d.event_id = e.id and d.status = 'awaiting_approval') as awaiting_approval
+    from sp_events e where not e.archived
+    order by e.created_at desc`;
+}
+
+export async function eventBySlug(sql: Sql | Tx, slug: string): Promise<Row> {
+  const [event] = await sql`select * from sp_events where slug = ${String(slug ?? "").trim().toLowerCase()} and not archived`;
+  if (!event) throw new InputError(`No event called "${slug}". Use list_events to see the event names.`);
+  return event;
+}
+
+export async function getEvent(sql: Sql, slug: string): Promise<Row> {
+  const event = await eventBySlug(sql, slug);
+  const prospects = await sql`
+    select c.name, c.domain, c.sector, c.previously_sponsored, p.fit_score, p.why_fit, p.sponsor_type,
+           p.angle, p.stage, p.proposed_stage, p.owner_email, p.last_contact,
+           fs.verified_at as fact_sheet_verified_at, (fs.stale_after < now()) as fact_sheet_stale,
+           u.summary as last_update, u.next_step, u.next_step_date, u.created_at as last_update_at
+    from sp_prospects p
+    join sp_companies c on c.id = p.company_id
+    left join lateral (select verified_at, stale_after from sp_fact_sheets f
+                       where f.company_id = c.id order by verified_at desc limit 1) fs on true
+    left join lateral (select summary, next_step, next_step_date, created_at from sp_updates x
+                       where x.prospect_id = p.id order by created_at desc limit 1) u on true
+    where p.event_id = ${event.id}
+    order by p.fit_score desc nulls last, c.name`;
+  return {
+    slug: event.slug, title: event.title, event_date: event.event_date, status: event.status,
+    brief: event.brief, prospects,
+  };
+}
+
+export async function listCompanies(sql: Sql, query = ""): Promise<Row[]> {
+  const like = `%${query.trim().toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  return await sql`
+    select c.name, c.domain, c.sector, c.previously_sponsored,
+           fs.verified_at as fact_sheet_verified_at, (fs.stale_after < now()) as fact_sheet_stale
+    from sp_companies c
+    left join lateral (select verified_at, stale_after from sp_fact_sheets f
+                       where f.company_id = c.id order by verified_at desc limit 1) fs on true
+    where c.approved and not c.archived
+      and (lower(c.name) like ${like} or c.domain like ${like} or lower(c.sector) like ${like})
+    order by c.name limit 200`;
+}
+
+/** The latest approved fact sheet for a company, or null if it has none. */
+export async function getFactSheet(sql: Sql | Tx, domain: string): Promise<Row | null> {
+  const [row] = await sql`
+    select c.name, c.domain, f.sheet, f.verified_by, f.verified_at, f.stale_after, (f.stale_after < now()) as stale
+    from sp_companies c join sp_fact_sheets f on f.company_id = c.id
+    where c.domain = ${normalizeDomain(domain)}
+    order by f.verified_at desc limit 1`;
+  return row ?? null;
+}
+
+export async function getLatestDraft(sql: Sql, kind: DraftKind, slug: string, domain?: string): Promise<Row | null> {
+  const event = await eventBySlug(sql, slug);
+  const company = domain ? normalizeDomain(domain) : null;
+  const [row] = await sql`
+    select d.id, d.kind, d.status, d.reject_reason, d.created_by, d.created_at, d.reviewed_by, d.reviewed_at,
+           d.payload, d.approved_payload
+    from sp_drafts d left join sp_companies c on c.id = d.company_id
+    where d.kind = ${kind} and d.event_id = ${event.id}
+      and ${company === null ? sql`d.company_id is null` : sql`c.domain = ${company}`}
+    order by d.created_at desc limit 1`;
+  return row ?? null;
+}
+
+/* ---------- Saves (everything waits for a head's approval) ---------- */
+
+type Saved = { draft_id: string; status: "awaiting_approval"; message: string };
+
+async function insertDraft(
+  tx: Tx, caller: Caller, kind: DraftKind, eventId: string, companyId: string | null, payload: unknown,
+): Promise<string> {
+  // One saver at a time per (kind, event, company), so "supersede older" can't race.
+  await tx`select pg_advisory_xact_lock(hashtext(${`${kind}|${eventId}|${companyId ?? ""}`}))`;
+  await tx`
+    update sp_drafts set status = 'superseded'
+    where kind = ${kind} and event_id = ${eventId} and company_id is not distinct from ${companyId}
+      and status = 'awaiting_approval'`;
+  const [draft] = await tx`
+    insert into sp_drafts (kind, event_id, company_id, payload, created_by, created_via)
+    values (${kind}, ${eventId}, ${companyId}, ${tx.json(payload)}, ${caller.email},
+            ${caller.via === "connector" ? "claude-code" : "portal"})
+    returning id`;
+  return draft.id;
+}
+
+function valid(kind: DraftKind, payload: unknown) {
+  const checked = checkDraft(kind, payload);
+  if (!checked.ok) throw new InputError(checked.error);
+  // deno-lint-ignore no-explicit-any
+  return checked.value as any;
+}
+
+/** A company row for a draft to point at. Unapproved until a head approves something about it. */
+async function companyFor(tx: Tx, name: string, domain: string, sector: string): Promise<string> {
+  const [row] = await tx`
+    insert into sp_companies (name, domain, sector) values (${name}, ${domain}, ${sector})
+    on conflict (domain) do update set domain = excluded.domain
+    returning id`;
+  return row.id;
+}
+
+const PENDING = "It is waiting for a Head to approve it in the portal.";
+
+export async function saveEventBrief(sql: Sql, caller: Caller, brief: unknown, slug?: string): Promise<Saved & { event_slug: string }> {
+  requireRole(caller, "member", "save drafts");
+  const value = valid("event_brief", brief);
+  const eventSlug = slug ? String(slug).trim().toLowerCase() : slugify(value.title);
+  return await sql.begin(async (tx: Tx) => {
+    let [event] = await tx`select id, archived from sp_events where slug = ${eventSlug}`;
+    if (event?.archived) throw new InputError(`The event "${eventSlug}" is archived. Pick another name.`);
+    if (!event) {
+      if (slug && slug !== slugify(slug)) throw new InputError(`Event names use lowercase words and dashes, e.g. "${slugify(slug)}".`);
+      [event] = await tx`
+        insert into sp_events (slug, title, owner_email) values (${eventSlug}, ${value.title}, ${caller.email})
+        returning id`;
+    }
+    const id = await insertDraft(tx, caller, "event_brief", event.id, null, value);
+    return { draft_id: id, event_slug: eventSlug, status: "awaiting_approval", message: `Saved the brief for "${eventSlug}". ${PENDING}` };
+  });
+}
+
+export async function saveProspectList(sql: Sql, caller: Caller, slug: string, list: unknown): Promise<Saved> {
+  requireRole(caller, "member", "save drafts");
+  const value = valid("prospect_list", list);
+  const seen = new Set<string>();
+  for (const prospect of value.prospects) {
+    prospect.domain = normalizeDomain(prospect.domain);
+    if (seen.has(prospect.domain)) throw new InputError(`${prospect.domain} is listed twice. Keep one entry per company.`);
+    seen.add(prospect.domain);
+  }
+  return await sql.begin(async (tx: Tx) => {
+    const event = await eventBySlug(tx, slug);
+    const id = await insertDraft(tx, caller, "prospect_list", event.id, null, value);
+    return { draft_id: id, status: "awaiting_approval", message: `Saved ${value.prospects.length} prospects for "${event.slug}". ${PENDING}` };
+  });
+}
+
+/**
+ * Saves a researched fact sheet. If the library already has a current
+ * (unexpired) sheet for this company, only the event angle is saved, since
+ * a head already verified those facts.
+ */
+export async function saveFactSheet(sql: Sql, caller: Caller, slug: string, sheet: unknown): Promise<Saved & { kind: DraftKind }> {
+  requireRole(caller, "member", "save drafts");
+  const value = valid("fact_sheet", sheet);
+  value.domain = normalizeDomain(value.domain);
+  return await sql.begin(async (tx: Tx) => {
+    const event = await eventBySlug(tx, slug);
+    const companyId = await companyFor(tx, value.company, value.domain, value.sector);
+    const current = await getFactSheet(tx, value.domain);
+    if (current && !current.stale) {
+      const angle = valid("prospect_angle", { angle: value.angle_for_this_event, source_urls: value.angle_source_urls });
+      const id = await insertDraft(tx, caller, "prospect_angle", event.id, companyId, angle);
+      return {
+        draft_id: id, kind: "prospect_angle", status: "awaiting_approval",
+        message: `The library already has a current fact sheet for ${value.domain} (verified ${String(current.verified_at).slice(0, 10)}), so only the angle for "${event.slug}" was saved. ${PENDING}`,
+      };
+    }
+    const id = await insertDraft(tx, caller, "fact_sheet", event.id, companyId, value);
+    return { draft_id: id, kind: "fact_sheet", status: "awaiting_approval", message: `Saved the fact sheet for ${value.domain}. ${PENDING}` };
+  });
+}
+
+export async function saveProspectAngle(sql: Sql, caller: Caller, slug: string, domain: string, angle: unknown): Promise<Saved> {
+  requireRole(caller, "member", "save drafts");
+  const value = valid("prospect_angle", angle);
+  const key = normalizeDomain(domain);
+  return await sql.begin(async (tx: Tx) => {
+    const event = await eventBySlug(tx, slug);
+    const [company] = await tx`select id from sp_companies where domain = ${key}`;
+    if (!company) throw new InputError(`${key} is not in the library yet. Save a fact sheet for it instead.`);
+    const id = await insertDraft(tx, caller, "prospect_angle", event.id, company.id, value);
+    return { draft_id: id, status: "awaiting_approval", message: `Saved the angle for ${key}. ${PENDING}` };
+  });
+}
+
+/** Logs a call/meeting/chat summary. Updates are facts, not drafts, so they save directly. */
+export async function saveUpdate(
+  sql: Sql, caller: Caller, slug: string, domain: string, update: unknown,
+): Promise<{ saved: true; contacts_removed: boolean; message: string }> {
+  requireRole(caller, "member", "log updates");
+  const parsed = Update.safeParse(update);
+  if (!parsed.success) {
+    throw new InputError(`The update is not in the right format: ${parsed.error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+  }
+  const summary = stripContacts(parsed.data.summary);
+  const nextStep = stripContacts(parsed.data.next_step);
+  const removed = summary !== parsed.data.summary || nextStep !== parsed.data.next_step;
+  const key = normalizeDomain(domain);
+  return await sql.begin(async (tx: Tx) => {
+    const event = await eventBySlug(tx, slug);
+    const [prospect] = await tx`
+      select p.id from sp_prospects p join sp_companies c on c.id = p.company_id
+      where p.event_id = ${event.id} and c.domain = ${key}`;
+    if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
+    await tx`
+      insert into sp_updates (prospect_id, author_email, summary, next_step, next_step_date, proposed_stage)
+      values (${prospect.id}, ${caller.email}, ${summary}, ${nextStep}, ${parsed.data.next_step_date ?? null},
+              ${parsed.data.proposed_stage ?? null})`;
+    await tx`
+      update sp_prospects
+      set last_contact = current_date, updated_at = now(),
+          proposed_stage = coalesce(${parsed.data.proposed_stage ?? null}, proposed_stage)
+      where id = ${prospect.id}`;
+    const stage = parsed.data.proposed_stage ? ` The stage change to "${parsed.data.proposed_stage}" waits for the owner or a Head to accept it.` : "";
+    const scrubbed = removed ? " Contact details were removed; add them in the portal instead." : "";
+    return { saved: true, contacts_removed: removed, message: `Logged the update for ${key}.${stage}${scrubbed}` };
+  });
+}

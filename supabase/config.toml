@@ -1,2 +1,5 @@
 [functions.submit]
 verify_jwt = false
+
+[functions.sponsorship-api]
+verify_jwt = false

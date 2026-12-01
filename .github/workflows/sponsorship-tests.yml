@@ -1,0 +1,36 @@
+name: Sponsorship tests
+
+# Unit tests plus integration tests against a throwaway local Postgres with the
+# migrations applied (approvals, roles, RLS lock-down, the Claude connector).
+on:
+  push:
+    paths: ["supabase/functions/sponsorship-api/**", "supabase/migrations/**", ".github/workflows/sponsorship-tests.yml"]
+  pull_request:
+    paths: ["supabase/functions/sponsorship-api/**", "supabase/migrations/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Type-check
+        run: deno check --no-config supabase/functions/sponsorship-api/index.ts
+      - name: Unit tests
+        run: deno test --no-config supabase/functions/sponsorship-api/tests/unit.test.ts
+      - name: Start local database (applies migrations)
+        run: supabase db start
+      - name: Integration tests
+        env:
+          SPONSORSHIP_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: deno test --no-config -A supabase/functions/sponsorship-api/tests/integration.test.ts

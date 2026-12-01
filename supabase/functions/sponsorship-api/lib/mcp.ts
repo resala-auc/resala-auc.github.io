@@ -1,0 +1,123 @@
+// The Claude connector: an MCP server the sponsorship plugin talks to.
+// Stateless; a fresh server per request. The caller was already checked
+// (bearer token) before the request reaches here, and arrives via authInfo.
+import type { Caller } from "./auth.ts";
+import { AuthError } from "./auth.ts";
+import { db } from "./db.ts";
+import { createMcpHandler, McpServer, z } from "./deps.ts";
+import { EventBrief, FactSheet, ProspectAngle, ProspectList, Update } from "./schemas.ts";
+import * as store from "./store.ts";
+import { InputError } from "./text.ts";
+
+const EventSlug = z.string().trim().min(1).max(60).describe('The event\'s short name from list_events, e.g. "ramadan-packs-2027".');
+const Domain = z.string().trim().min(1).max(120).describe('The company\'s library key, e.g. "banquemisr.com" or "nestle.com-egypt".');
+const Kind = z.enum(["event_brief", "prospect_list", "fact_sheet", "prospect_angle"]);
+
+type Result = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
+
+/** Runs a tool body; people-facing errors go back to Claude as text it can act on. */
+async function run(body: () => Promise<unknown>): Promise<Result> {
+  try {
+    const value = await body();
+    return { content: [{ type: "text", text: JSON.stringify(value ?? null, null, 1) }] };
+  } catch (error) {
+    if (error instanceof InputError || error instanceof AuthError) {
+      return { content: [{ type: "text", text: error.message }], isError: true };
+    }
+    console.error("sponsorship-api tool failed", error);
+    return { content: [{ type: "text", text: "The sponsorship server hit an error. Try again; if it keeps happening, tell the President." }], isError: true };
+  }
+}
+
+const READ = { readOnlyHint: true, openWorldHint: false };
+const SAVE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+
+export function buildServer(caller: Caller): McpServer {
+  const server = new McpServer({ name: "resala-sponsorship", version: "1.0.0" });
+  const sql = db();
+
+  server.registerTool("whoami", {
+    title: "Who am I",
+    description: "Check the connection works and see your name and role (admin, head, member or viewer).",
+    inputSchema: z.object({}),
+    annotations: READ,
+  }, () => run(() => Promise.resolve({ email: caller.email, name: caller.name, role: caller.role })));
+
+  server.registerTool("list_events", {
+    title: "List events",
+    description: "Events the sponsorship team is working on, with how many prospects each has and how many drafts await approval.",
+    inputSchema: z.object({}),
+    annotations: READ,
+  }, () => run(() => store.listEvents(sql)));
+
+  server.registerTool("get_event", {
+    title: "Get an event",
+    description: "An event's approved brief and its approved prospects: fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
+    inputSchema: z.object({ event_slug: EventSlug }),
+    annotations: READ,
+  }, ({ event_slug }) => run(() => store.getEvent(sql, event_slug)));
+
+  server.registerTool("list_companies", {
+    title: "Search the company library",
+    description: "Approved companies in the shared library, with when their fact sheet was verified and whether it is stale. Search by name, domain or sector; empty query lists all.",
+    inputSchema: z.object({ query: z.string().max(100).default("") }),
+    annotations: READ,
+  }, ({ query }) => run(() => store.listCompanies(sql, query)));
+
+  server.registerTool("get_fact_sheet", {
+    title: "Get a library fact sheet",
+    description: "The latest Head-approved fact sheet for a company. If it exists and is not stale, reuse it instead of researching again: write only a new angle for the event (save_prospect_angle). Returns null if the library has none.",
+    inputSchema: z.object({ domain: Domain }),
+    annotations: READ,
+  }, ({ domain }) => run(() => store.getFactSheet(sql, domain)));
+
+  server.registerTool("get_latest_draft", {
+    title: "Get the latest draft",
+    description: "The most recent draft of a kind for an event (and company, for fact sheets and angles), with its status. If it was rejected, reject_reason says what the Head wants changed; fix that and save again.",
+    inputSchema: z.object({ kind: Kind, event_slug: EventSlug, domain: Domain.optional() }),
+    annotations: READ,
+  }, ({ kind, event_slug, domain }) => run(() => store.getLatestDraft(sql, kind, event_slug, domain)));
+
+  server.registerTool("save_event_brief", {
+    title: "Save an event brief",
+    description: "Save an event brief as a draft for a Head to approve. Creates the event if it is new (its short name comes from the title unless event_slug is given). Saving again replaces the earlier pending draft.",
+    inputSchema: z.object({ event_slug: EventSlug.optional(), brief: EventBrief }),
+    annotations: SAVE,
+  }, ({ event_slug, brief }) => run(() => store.saveEventBrief(sql, caller, brief, event_slug)));
+
+  server.registerTool("save_prospect_list", {
+    title: "Save a prospect list",
+    description: "Save the researched prospect list for an event as a draft for a Head to approve. No contact details: the server rejects emails and phone numbers. Saving again replaces the earlier pending list.",
+    inputSchema: z.object({ event_slug: EventSlug, list: ProspectList }),
+    annotations: SAVE,
+  }, ({ event_slug, list }) => run(() => store.saveProspectList(sql, caller, event_slug, list)));
+
+  server.registerTool("save_fact_sheet", {
+    title: "Save a fact sheet",
+    description: "Save a researched fact sheet (every claim with the page that says it) plus the angle for this event, as a draft for a Head to approve. If the library already has a current sheet for the company, only the angle is saved.",
+    inputSchema: z.object({ event_slug: EventSlug, sheet: FactSheet }),
+    annotations: SAVE,
+  }, ({ event_slug, sheet }) => run(() => store.saveFactSheet(sql, caller, event_slug, sheet)));
+
+  server.registerTool("save_prospect_angle", {
+    title: "Save an angle",
+    description: "Save why a library company should sponsor this event, reusing its current fact sheet. Draft for a Head to approve.",
+    inputSchema: z.object({ event_slug: EventSlug, domain: Domain, angle: ProspectAngle }),
+    annotations: SAVE,
+  }, ({ event_slug, domain, angle }) => run(() => store.saveProspectAngle(sql, caller, event_slug, domain, angle)));
+
+  server.registerTool("save_update", {
+    title: "Log a conversation update",
+    description: "Log a summary of a call, meeting or chat with an approved prospect, the next step, and optionally a suggested stage. Saved straight away; emails and phone numbers are removed automatically.",
+    inputSchema: z.object({ event_slug: EventSlug, domain: Domain, update: Update }),
+    annotations: SAVE,
+  }, ({ event_slug, domain, update }) => run(() => store.saveUpdate(sql, caller, event_slug, domain, update)));
+
+  return server;
+}
+
+export const mcpHandler = createMcpHandler((ctx) => {
+  const caller = ctx.authInfo?.extra?.caller as Caller | undefined;
+  if (!caller) throw new Error("MCP request reached the server without a checked caller.");
+  return buildServer(caller);
+});

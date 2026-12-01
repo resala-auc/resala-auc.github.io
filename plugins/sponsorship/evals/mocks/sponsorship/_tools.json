@@ -1,0 +1,774 @@
+{
+ "tools": [
+  {
+   "name": "whoami",
+   "title": "Who am I",
+   "description": "Check the connection works and see your name and role (admin, head, member or viewer).",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {}
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "list_events",
+   "title": "List events",
+   "description": "Events the sponsorship team is working on, with how many prospects each has and how many drafts await approval.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {}
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "get_event",
+   "title": "Get an event",
+   "description": "An event's approved brief and its approved prospects: fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     }
+    },
+    "required": [
+     "event_slug"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "list_companies",
+   "title": "Search the company library",
+   "description": "Approved companies in the shared library, with when their fact sheet was verified and whether it is stale. Search by name, domain or sector; empty query lists all.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "query": {
+      "default": "",
+      "type": "string",
+      "maxLength": 100
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "get_fact_sheet",
+   "title": "Get a library fact sheet",
+   "description": "The latest Head-approved fact sheet for a company. If it exists and is not stale, reuse it instead of researching again: write only a new angle for the event (save_prospect_angle). Returns null if the library has none.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "The company's library key, e.g. \"banquemisr.com\" or \"nestle.com-egypt\"."
+     }
+    },
+    "required": [
+     "domain"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "get_latest_draft",
+   "title": "Get the latest draft",
+   "description": "The most recent draft of a kind for an event (and company, for fact sheets and angles), with its status. If it was rejected, reject_reason says what the Head wants changed; fix that and save again.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "event_brief",
+       "prospect_list",
+       "fact_sheet",
+       "prospect_angle"
+      ]
+     },
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "The company's library key, e.g. \"banquemisr.com\" or \"nestle.com-egypt\"."
+     }
+    },
+    "required": [
+     "kind",
+     "event_slug"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "save_event_brief",
+   "title": "Save an event brief",
+   "description": "Save an event brief as a draft for a Head to approve. Creates the event if it is new (its short name comes from the title unless event_slug is given). Saving again replaces the earlier pending draft.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "brief": {
+      "type": "object",
+      "properties": {
+       "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+       },
+       "one_liner": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300,
+        "description": "What the event is, in one sentence."
+       },
+       "what_happens": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1500
+       },
+       "date": {
+        "description": "Date or period, e.g. 2027-02 or 'Ramadan 2027'.",
+        "type": "string",
+        "maxLength": 60
+       },
+       "audience": {
+        "type": "object",
+        "properties": {
+         "size": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "How many people, as known (e.g. '8,000 families')."
+         },
+         "who": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+         }
+        },
+        "required": [
+         "size",
+         "who"
+        ]
+       },
+       "reach_channels": {
+        "maxItems": 15,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 200
+        },
+        "description": "Where the event is seen, with numbers when known."
+       },
+       "ask": {
+        "type": "object",
+        "properties": {
+         "money_egp": {
+          "description": "Total money needed from sponsors, if any.",
+          "type": "number",
+          "minimum": 0
+         },
+         "in_kind": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 200
+          },
+          "description": "Goods or services a sponsor could give instead of money."
+         }
+        },
+        "required": [
+         "in_kind"
+        ]
+       },
+       "tiers": {
+        "maxItems": 8,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 60
+          },
+          "amount_egp": {
+           "type": "number",
+           "minimum": 0
+          },
+          "benefits": {
+           "maxItems": 15,
+           "type": "array",
+           "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+           }
+          }
+         },
+         "required": [
+          "name",
+          "benefits"
+         ]
+        }
+       },
+       "ideal_sponsor_profile": {
+        "type": "object",
+        "properties": {
+         "sectors": {
+          "maxItems": 15,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 80
+          }
+         },
+         "why": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 800
+         }
+        },
+        "required": [
+         "sectors",
+         "why"
+        ]
+       },
+       "assumptions": {
+        "maxItems": 15,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 600
+        },
+        "description": "Anything you assumed because the organizer didn't say."
+       }
+      },
+      "required": [
+       "title",
+       "one_liner",
+       "what_happens",
+       "audience",
+       "reach_channels",
+       "ask",
+       "tiers",
+       "ideal_sponsor_profile",
+       "assumptions"
+      ]
+     }
+    },
+    "required": [
+     "brief"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "save_prospect_list",
+   "title": "Save a prospect list",
+   "description": "Save the researched prospect list for an event as a draft for a Head to approve. No contact details: the server rejects emails and phone numbers. Saving again replaces the earlier pending list.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "list": {
+      "type": "object",
+      "properties": {
+       "prospects": {
+        "minItems": 1,
+        "maxItems": 25,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 120
+          },
+          "domain": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 120,
+           "description": "Egypt website domain, or '<global-domain>-egypt' if only a global site exists."
+          },
+          "sector": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 80
+          },
+          "fit_score": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 5
+          },
+          "previously_sponsored": {
+           "type": "boolean"
+          },
+          "sponsor_type": {
+           "type": "string",
+           "enum": [
+            "money",
+            "in-kind",
+            "both"
+           ]
+          },
+          "why_fit": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 800,
+           "description": "Specific to this event, resting on the sources."
+          },
+          "source_urls": {
+           "minItems": 1,
+           "maxItems": 5,
+           "type": "array",
+           "items": {
+            "type": "string",
+            "maxLength": 2000
+           }
+          }
+         },
+         "required": [
+          "name",
+          "domain",
+          "sector",
+          "fit_score",
+          "previously_sponsored",
+          "sponsor_type",
+          "why_fit",
+          "source_urls"
+         ]
+        }
+       },
+       "not_included": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 600
+        },
+        "description": "Companies considered but left out, and why."
+       }
+      },
+      "required": [
+       "prospects"
+      ]
+     }
+    },
+    "required": [
+     "event_slug",
+     "list"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "save_fact_sheet",
+   "title": "Save a fact sheet",
+   "description": "Save a researched fact sheet (every claim with the page that says it) plus the angle for this event, as a draft for a Head to approve. If the library already has a current sheet for the company, only the angle is saved.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "sheet": {
+      "type": "object",
+      "properties": {
+       "company": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+       },
+       "domain": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "description": "Egypt website domain, or '<global-domain>-egypt' if only a global site exists."
+       },
+       "sector": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       },
+       "what_they_fund": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 1000,
+           "description": "The fact, written as the source states it."
+          },
+          "source_url": {
+           "type": "string",
+           "maxLength": 2000,
+           "description": "A page you opened that actually says this."
+          }
+         },
+         "required": [
+          "text",
+          "source_url"
+         ]
+        }
+       },
+       "csr_focus": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 1000,
+           "description": "The fact, written as the source states it."
+          },
+          "source_url": {
+           "type": "string",
+           "maxLength": 2000,
+           "description": "A page you opened that actually says this."
+          }
+         },
+         "required": [
+          "text",
+          "source_url"
+         ]
+        }
+       },
+       "past_student_or_ngo_sponsorships": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 1000,
+           "description": "The fact, written as the source states it."
+          },
+          "source_url": {
+           "type": "string",
+           "maxLength": 2000,
+           "description": "A page you opened that actually says this."
+          },
+          "date": {
+           "description": "When it happened, as precise as the source allows (e.g. 2026-03 or 2024).",
+           "type": "string",
+           "maxLength": 20
+          }
+         },
+         "required": [
+          "text",
+          "source_url"
+         ]
+        }
+       },
+       "size_signal": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "The fact, written as the source states it."
+           },
+           "source_url": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "A page you opened that actually says this."
+           }
+          },
+          "required": [
+           "text",
+           "source_url"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "recent_news": {
+        "maxItems": 15,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 1000,
+           "description": "The fact, written as the source states it."
+          },
+          "source_url": {
+           "type": "string",
+           "maxLength": 2000,
+           "description": "A page you opened that actually says this."
+          },
+          "date": {
+           "description": "When it happened, as precise as the source allows (e.g. 2026-03 or 2024).",
+           "type": "string",
+           "maxLength": 20
+          }
+         },
+         "required": [
+          "text",
+          "source_url"
+         ]
+        }
+       },
+       "unknowns": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 800
+        },
+        "description": "What you looked for and could not find. Never guess instead."
+       },
+       "angle_for_this_event": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1500,
+        "description": "Why this company should sponsor this event, in their terms."
+       },
+       "angle_source_urls": {
+        "maxItems": 10,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 2000
+        }
+       }
+      },
+      "required": [
+       "company",
+       "domain",
+       "sector",
+       "what_they_fund",
+       "csr_focus",
+       "past_student_or_ngo_sponsorships",
+       "size_signal",
+       "recent_news",
+       "unknowns",
+       "angle_for_this_event",
+       "angle_source_urls"
+      ]
+     }
+    },
+    "required": [
+     "event_slug",
+     "sheet"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "save_prospect_angle",
+   "title": "Save an angle",
+   "description": "Save why a library company should sponsor this event, reusing its current fact sheet. Draft for a Head to approve.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "The company's library key, e.g. \"banquemisr.com\" or \"nestle.com-egypt\"."
+     },
+     "angle": {
+      "type": "object",
+      "properties": {
+       "angle": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1500
+       },
+       "source_urls": {
+        "maxItems": 10,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 2000
+        }
+       }
+      },
+      "required": [
+       "angle",
+       "source_urls"
+      ]
+     }
+    },
+    "required": [
+     "event_slug",
+     "domain",
+     "angle"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "save_update",
+   "title": "Log a conversation update",
+   "description": "Log a summary of a call, meeting or chat with an approved prospect, the next step, and optionally a suggested stage. Saved straight away; emails and phone numbers are removed automatically.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "The company's library key, e.g. \"banquemisr.com\" or \"nestle.com-egypt\"."
+     },
+     "update": {
+      "type": "object",
+      "properties": {
+       "summary": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000,
+        "description": "A summary of the conversation. Do not paste raw chats or contact details."
+       },
+       "next_step": {
+        "default": "",
+        "type": "string",
+        "maxLength": 500
+       },
+       "next_step_date": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+       },
+       "proposed_stage": {
+        "description": "Suggest a new pipeline stage; the owner or a head accepts it.",
+        "type": "string",
+        "enum": [
+         "approved",
+         "contacted",
+         "in_discussion",
+         "deck_sent",
+         "won",
+         "lost"
+        ]
+       }
+      },
+      "required": [
+       "summary"
+      ]
+     }
+    },
+    "required": [
+     "event_slug",
+     "domain",
+     "update"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  }
+ ]
+}

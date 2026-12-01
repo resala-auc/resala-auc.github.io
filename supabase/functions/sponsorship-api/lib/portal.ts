@@ -1,0 +1,295 @@
+// JSON API for the sponsorship portal (sponsorship/index.html on the site).
+// Every call is POST {action, ...}. All but "signin" need a portal session.
+import { approveDraft, rejectDraft } from "./approvals.ts";
+import {
+  atLeast, AuthError, type Caller, createSessionToken, hashToken, newConnectorToken, normalizeEmail,
+  requireRole, ROLES, TOKEN_LIFETIME_DAYS, verifyGoogleIdToken,
+} from "./auth.ts";
+import { callerByEmail, type Row, type Sql, staleDays, type Tx } from "./db.ts";
+import { z } from "./deps.ts";
+import { STAGES } from "./schemas.ts";
+import { exportMirror } from "./sheet.ts";
+import { eventBySlug, listEvents } from "./store.ts";
+import { InputError, normalizeDomain } from "./text.ts";
+
+export type PortalEnv = { googleClientId: string; sessionSecret: string };
+
+const Id = z.string().uuid();
+const Slug = z.string().trim().min(1).max(60);
+const OptionalDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
+
+const MAX_ACTIVE_TOKENS = 5;
+
+function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) {
+    throw new InputError(`Bad request: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+  }
+  return parsed.data;
+}
+
+export async function signin(sql: Sql, env: PortalEnv, body: Row) {
+  const google = await verifyGoogleIdToken(String(body.credential ?? ""), env.googleClientId);
+  const caller = await callerByEmail(sql, google.email, "portal");
+  if (!caller) throw new AuthError(`${google.email} is not on the sponsorship team. Ask the President to add you.`);
+  if (!caller.name && google.name) {
+    await sql`update sp_users set name = ${google.name} where email = ${caller.email}`;
+    caller.name = google.name;
+  }
+  const session = await createSessionToken(caller.email, env.sessionSecret);
+  return { ...session, me: caller };
+}
+
+/** Every portal action except signin. `caller` was checked from the session. */
+export async function handle(sql: Sql, caller: Caller, action: string, body: Row): Promise<unknown> {
+  switch (action) {
+    case "me":
+      return caller;
+
+    /* ----- Approvals ----- */
+    case "inbox":
+      return await sql`
+        select d.id, d.kind, d.payload, d.created_by, d.created_at, e.slug as event_slug, e.title as event_title,
+               c.domain, c.name as company,
+               (select verified_at from sp_fact_sheets f where f.company_id = d.company_id
+                order by verified_at desc limit 1) as library_verified_at
+        from sp_drafts d join sp_events e on e.id = d.event_id
+        left join sp_companies c on c.id = d.company_id
+        where d.status = 'awaiting_approval'
+        order by d.created_at`;
+    case "approve": {
+      const input = parse(z.object({ id: Id, payload: z.unknown().optional(), remove: z.array(z.number().int().min(0)).max(50).optional() }), body);
+      return await approveDraft(sql, caller, input.id, { payload: input.payload, remove: input.remove }, staleDays());
+    }
+    case "reject": {
+      const input = parse(z.object({ id: Id, reason: z.string().max(1000) }), body);
+      return await rejectDraft(sql, caller, input.id, input.reason);
+    }
+    case "history": {
+      const input = parse(z.object({ event_slug: Slug }), body);
+      const event = await eventBySlug(sql, input.event_slug);
+      return await sql`
+        select d.id, d.kind, d.status, d.reject_reason, d.created_by, d.created_at, d.reviewed_by, d.reviewed_at,
+               d.edited, d.removed_count, c.domain
+        from sp_drafts d left join sp_companies c on c.id = d.company_id
+        where d.event_id = ${event.id} order by d.created_at desc limit 200`;
+    }
+
+    /* ----- Events and pipeline ----- */
+    case "events":
+      return await listEvents(sql);
+    case "event_update": {
+      requireRole(caller, "head", "change events");
+      const input = parse(z.object({
+        event_slug: Slug,
+        status: z.enum(["planning", "active", "done"]).optional(),
+        event_date: OptionalDate,
+        archived: z.boolean().optional(),
+      }), body);
+      const event = await eventBySlug(sql, input.event_slug);
+      await sql`
+        update sp_events set
+          status = ${input.status ?? event.status},
+          event_date = ${input.event_date === undefined ? event.event_date : input.event_date},
+          archived = ${input.archived ?? event.archived}
+        where id = ${event.id}`;
+      return { saved: true };
+    }
+    case "pipeline": {
+      const input = parse(z.object({ event_slug: Slug }), body);
+      const event = await eventBySlug(sql, input.event_slug);
+      const showContacts = atLeast(caller, "member");
+      const prospects = await sql`
+        select p.id, c.name as company, c.domain, c.sector, p.fit_score, p.why_fit, p.sponsor_type, p.angle,
+               p.stage, p.proposed_stage, p.owner_email, p.last_contact, p.updated_at,
+               ${showContacts ? sql`p.contact_name, p.contact_email, p.contact_phone, p.notes,` : sql``}
+               (select coalesce(json_agg(u order by u.created_at desc), '[]'::json) from (
+                  select summary, next_step, next_step_date, proposed_stage, author_email, created_at
+                  from sp_updates x where x.prospect_id = p.id order by created_at desc limit 10) u) as updates
+        from sp_prospects p join sp_companies c on c.id = p.company_id
+        where p.event_id = ${event.id}
+        order by p.fit_score desc nulls last, c.name`;
+      return { event, prospects };
+    }
+    case "prospect_update":
+      return await updateProspect(sql, caller, body);
+
+    /* ----- Library ----- */
+    case "library": {
+      const input = parse(z.object({ include_archived: z.boolean().default(false) }), body);
+      return await sql`
+        select c.name, c.domain, c.sector, c.previously_sponsored, c.archived,
+               f.verified_at, f.verified_by, (f.stale_after < now()) as stale
+        from sp_companies c
+        left join lateral (select verified_at, verified_by, stale_after from sp_fact_sheets s
+                           where s.company_id = c.id order by verified_at desc limit 1) f on true
+        where c.approved and (${input.include_archived} or not c.archived)
+        order by c.name`;
+    }
+    case "company": {
+      const input = parse(z.object({ domain: z.string() }), body);
+      const domain = normalizeDomain(input.domain);
+      const [company] = await sql`select * from sp_companies where domain = ${domain}`;
+      if (!company) throw new InputError(`${domain} is not in the library.`);
+      const sheets = await sql`
+        select id, sheet, verified_by, verified_at, stale_after from sp_fact_sheets
+        where company_id = ${company.id} order by verified_at desc limit 10`;
+      const events = await sql`
+        select e.slug, e.title, p.stage, p.angle from sp_prospects p join sp_events e on e.id = p.event_id
+        where p.company_id = ${company.id} order by e.created_at desc`;
+      return { company, sheets, events };
+    }
+    case "company_update": {
+      requireRole(caller, "head", "change the library");
+      const input = parse(z.object({ domain: z.string(), archived: z.boolean().optional(), previously_sponsored: z.boolean().optional() }), body);
+      const [row] = await sql`
+        update sp_companies set
+          archived = coalesce(${input.archived ?? null}, archived),
+          previously_sponsored = coalesce(${input.previously_sponsored ?? null}, previously_sponsored)
+        where domain = ${normalizeDomain(input.domain)} returning id`;
+      if (!row) throw new InputError("That company is not in the library.");
+      return { saved: true };
+    }
+
+    /* ----- Connector tokens ----- */
+    case "tokens":
+      return await sql`
+        select id, label, created_at, expires_at, revoked_at, last_used_at,
+               (revoked_at is null and expires_at > now()) as active
+        from sp_tokens where email = ${caller.email} order by created_at desc limit 50`;
+    case "token_create": {
+      // Any role may connect Claude; viewers' connections can only read.
+      const input = parse(z.object({ label: z.string().trim().max(60).default("") }), body);
+      const token = newConnectorToken();
+      const created = await sql.begin(async (tx: Tx) => {
+        await tx`select pg_advisory_xact_lock(hashtext(${`tokens|${caller.email}`}))`;
+        const [{ n }] = await tx`
+          select count(*)::int as n from sp_tokens
+          where email = ${caller.email} and revoked_at is null and expires_at > now()`;
+        if (n >= MAX_ACTIVE_TOKENS) throw new InputError(`You already have ${n} active connections. Revoke an old one first.`);
+        const [row] = await tx`
+          insert into sp_tokens (token_hash, email, label, expires_at)
+          values (${await hashToken(token)}, ${caller.email}, ${input.label || "Claude Code"},
+                  now() + make_interval(days => ${TOKEN_LIFETIME_DAYS}))
+          returning id, expires_at`;
+        return row;
+      });
+      // The only time the token is ever shown.
+      return { id: created.id, token, expires_at: created.expires_at };
+    }
+    case "token_revoke": {
+      const input = parse(z.object({ id: Id }), body);
+      const [row] = await sql`
+        update sp_tokens set revoked_at = now()
+        where id = ${input.id} and revoked_at is null and (email = ${caller.email} or ${caller.role === "admin"})
+        returning id`;
+      if (!row) throw new InputError("That connection is already revoked or is not yours.");
+      return { revoked: true };
+    }
+
+    /* ----- Team (President only) ----- */
+    case "users":
+      requireRole(caller, "admin", "manage the team");
+      return await sql`
+        select u.email, u.name, u.role, u.active, u.created_at,
+               (select count(*)::int from sp_tokens t where t.email = u.email and t.revoked_at is null and t.expires_at > now()) as active_tokens
+        from sp_users u order by u.active desc, u.role, u.email`;
+    case "user_save": {
+      requireRole(caller, "admin", "manage the team");
+      const input = parse(z.object({
+        email: z.string().trim().email(),
+        name: z.string().trim().max(120).default(""),
+        role: z.enum(ROLES),
+        active: z.boolean().default(true),
+      }), body);
+      const email = normalizeEmail(input.email);
+      if (email === caller.email && (input.role !== "admin" || !input.active)) {
+        throw new InputError("You can't remove your own President access. Make someone else admin first, and have them change yours.");
+      }
+      await sql.begin(async (tx: Tx) => {
+        await tx`
+          insert into sp_users (email, name, role, active) values (${email}, ${input.name}, ${input.role}, ${input.active})
+          on conflict (email) do update set
+            name = case when excluded.name = '' then sp_users.name else excluded.name end,
+            role = excluded.role, active = excluded.active`;
+        // Someone removed from the team loses their Claude connections at once.
+        if (!input.active) await tx`update sp_tokens set revoked_at = now() where email = ${email} and revoked_at is null`;
+      });
+      return { saved: true };
+    }
+
+    /* ----- Sheet mirror ----- */
+    case "export_now":
+      requireRole(caller, "head", "update the Google Sheet copy");
+      return await exportMirror(sql, caller.email);
+    case "exports":
+      return await sql`select started_at, finished_at, ok, error, triggered_by from sp_exports order by started_at desc limit 10`;
+
+    default:
+      throw new InputError(`Unknown action "${action}".`);
+  }
+}
+
+/**
+ * Field edits on one prospect. Contact details and notes: any member. Stage
+ * (or accepting Claude's suggested stage): the prospect's owner or a head.
+ * Owner: a head, or a member taking an unowned prospect for themselves.
+ */
+async function updateProspect(sql: Sql, caller: Caller, body: Row) {
+  requireRole(caller, "member", "edit prospects");
+  const input = parse(z.object({
+    id: Id,
+    stage: z.enum(STAGES).optional(),
+    accept_proposed: z.boolean().optional(),
+    dismiss_proposed: z.boolean().optional(),
+    owner_email: z.string().trim().max(200).nullable().optional(),
+    contact_name: z.string().trim().max(200).optional(),
+    contact_email: z.string().trim().max(200).optional(),
+    contact_phone: z.string().trim().max(60).optional(),
+    notes: z.string().max(5000).optional(),
+    last_contact: OptionalDate,
+  }), body);
+
+  return await sql.begin(async (tx: Tx) => {
+    const [p] = await tx`select * from sp_prospects where id = ${input.id} for update`;
+    if (!p) throw new InputError("That prospect does not exist.");
+    const isHead = atLeast(caller, "head");
+    const isOwner = p.owner_email === caller.email;
+
+    let stage = p.stage;
+    let proposed = p.proposed_stage;
+    if (input.stage !== undefined || input.accept_proposed || input.dismiss_proposed) {
+      if (!isOwner && !isHead) throw new AuthError("Only this prospect's owner or a Head can change its stage.");
+      if (input.accept_proposed) {
+        if (!proposed) throw new InputError("There is no suggested stage to accept.");
+        stage = proposed;
+      }
+      if (input.stage !== undefined) stage = input.stage;
+      proposed = null;
+    }
+
+    let owner = p.owner_email;
+    if (input.owner_email !== undefined) {
+      const wanted = input.owner_email ? normalizeEmail(input.owner_email) : null;
+      const claimingSelf = wanted === caller.email && !p.owner_email;
+      if (!isHead && !claimingSelf) throw new AuthError("Only a Head can assign or change a prospect's owner. You can take an unowned one yourself.");
+      if (wanted) {
+        const [user] = await tx`select 1 from sp_users where email = ${wanted} and active`;
+        if (!user) throw new InputError(`${wanted} is not on the sponsorship team.`);
+      }
+      owner = wanted;
+    }
+
+    await tx`
+      update sp_prospects set
+        stage = ${stage}, proposed_stage = ${proposed}, owner_email = ${owner},
+        contact_name = ${input.contact_name ?? p.contact_name},
+        contact_email = ${input.contact_email ?? p.contact_email},
+        contact_phone = ${input.contact_phone ?? p.contact_phone},
+        notes = ${input.notes ?? p.notes},
+        last_contact = ${input.last_contact === undefined ? p.last_contact : input.last_contact},
+        updated_at = now()
+      where id = ${p.id}`;
+    return { saved: true };
+  });
+}

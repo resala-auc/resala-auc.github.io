@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "sponsorship": {
+      "type": "http",
+      "url": "https://upnmxdgqdkvgzfwqaicb.supabase.co/functions/v1/sponsorship-api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${user_config.connection_token}"
+      }
+    }
+  }
+}

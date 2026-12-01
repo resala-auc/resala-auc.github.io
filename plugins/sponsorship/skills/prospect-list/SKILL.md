@@ -1,6 +1,6 @@
 ---
 name: prospect-list
-description: Build a ranked list of companies likely to sponsor a Resala AUC event, each with a cited reason it fits. Use when the user wants sponsor prospects, potential sponsors, or a prospect list for an event.
+description: Build a ranked list of companies likely to sponsor a Resala AUC event, each with a cited reason it fits, and save it for a Head to approve. Use when the user wants sponsor prospects, potential sponsors, or a prospect list for an event.
 ---
 
 # Prospect list
@@ -10,46 +10,31 @@ American University in Cairo chapter of Resala, an Egyptian volunteer charity. Y
 is to find companies that would plausibly sponsor one specific event, and to explain
 why with evidence a person can click and check.
 
-The Fundraising Head will review every company you suggest. A short list of strong,
-well-sourced prospects beats a long list of guesses.
+A Head reviews every company you suggest in the sponsorship portal. A short list of
+strong, well-sourced prospects beats a long list of guesses.
 
-## Where files go
+You work through the **sponsorship connector** (tools such as `list_events`,
+`get_event`, `save_prospect_list`). If those tools are missing or `whoami` fails, stop
+and tell the user to run `/sponsorship-setup` first.
 
-All work for an event lives in one folder:
+## Step 1: Pick the event
 
-```
-sponsorship-research/
-├── past-sponsors.txt          one company per line (optional, shared by all events)
-├── library/                   fact sheets reused across events (used by /fact-sheet)
-└── <event-slug>/
-    ├── brief.md               the event brief
-    ├── prospects.json         your output (machine-readable)
-    └── prospects.md           your output (for people)
-```
+Call `list_events` and confirm which event with the user (its short name, e.g.
+`ramadan-packs-2027`). Then call `get_event`.
 
-Create `sponsorship-research/` in the current directory if it doesn't exist.
-`<event-slug>` is the event name in lowercase with dashes, e.g. `iftar-2027`.
-
-## Step 1: Get the brief
-
-If `<event-slug>/brief.md` exists, read it. Otherwise ask the user for the following,
-in one message, and save the answers to `brief.md`:
-
-1. Event name and date
-2. What happens at the event (2-3 sentences)
-3. Audience: how many people, and who (AUC students, families, beneficiaries, etc.)
-4. Reach: where it gets promoted and roughly how many people see it (Instagram followers, emails, on-campus booths)
-5. The ask: money (EGP), in-kind (food, water, printing, venue, prizes), or both
-6. Sponsorship tiers, if they exist (name, amount, what the sponsor gets)
-
-Don't start researching until you have at least 1, 2, 3 and 5.
+- If the event isn't there, or its brief isn't approved yet, tell the user to run
+  `/event-brief` first (or wait for a Head to approve the brief). Don't research
+  without an approved brief.
+- `get_event` also lists prospects already approved for this event. Don't suggest
+  them again unless the user asks for a full redo.
+- Call `get_latest_draft` with kind `prospect_list`. If the last list was
+  **rejected**, read `reject_reason` and fix exactly that this time.
 
 ## Step 2: Past sponsors
 
-Read `sponsorship-research/past-sponsors.txt` if it exists. Past sponsors are the
-strongest leads: include every one that still fits the event, and mark them
-`previously_sponsored: true`. If the file doesn't exist, ask the user once whether
-they have a list. Continue without one if they don't.
+Call `list_companies` (empty query). Companies marked `previously_sponsored` are the
+strongest leads: include every one that still fits the event, and set
+`previously_sponsored: true` for them.
 
 ## Step 3: Research
 
@@ -76,12 +61,15 @@ FMCG, real estate), and smaller local brands that fit the in-kind ask.
 - Every `why_fit` must rest on at least one source you **actually opened** and that
   **supports the claim**. Put those links in `source_urls`. No source, no prospect.
 - Never include contact details: no names of employees, emails, phone numbers or
-  personal LinkedIn profiles. People on the team add contacts themselves.
+  personal LinkedIn profiles. The server rejects emails and phone numbers. People on
+  the team add contacts in the portal.
 - Never guess. If you only "think" a company does CSR in education, find proof or
   leave the company out.
-- One entry per company. Use the company's Egypt website domain to spot duplicates
-  (or `<global-domain>-egypt` if the Egypt business only has a global site).
-- Aim for 15-20 prospects. Fewer is fine if the evidence is thin; say so.
+- One entry per company, keyed by its **Egypt** website domain (e.g.
+  `vodafone.com.eg`). If the Egypt business only has a global or group site, use
+  `<global-domain>-egypt` (e.g. `nestle.com-egypt`).
+- Aim for 15-20 prospects (25 at most). Fewer is fine if the evidence is thin; say so.
+  List notable companies you considered and left out in `not_included`, with why.
 
 **Fit score (1-5):**
 - 5: has sponsored this kind of event or cause in Egypt before, and the audience matches
@@ -92,32 +80,9 @@ FMCG, real estate), and smaller local brands that fit the in-kind ask.
 
 ## Step 4: Save
 
-Write `prospects.json`:
-
-```json
-{
-  "event": "<event-slug>",
-  "generated_at": "<ISO date>",
-  "prospects": [
-    {
-      "name": "Company name",
-      "domain": "example.com",
-      "sector": "Banking",
-      "fit_score": 4,
-      "previously_sponsored": false,
-      "sponsor_type": "money | in-kind | both",
-      "why_fit": "One or two sentences, specific to this event.",
-      "source_urls": ["https://..."]
-    }
-  ]
-}
-```
-
-Sort by `fit_score`, highest first. (Phase 1 note: this format moves into the
-server schema later. Keep it exact so the move is painless.)
-
-Then write `prospects.md`: a table (rank, company, score, type, why it fits, sources)
-that the Fundraising Head can read and mark up.
+Sort by `fit_score`, highest first, and call `save_prospect_list` for the event. The
+tool's input format is the exact format; follow it. If the tool returns an error,
+fix what it says and save again. Saving again replaces your earlier pending list.
 
 ## Step 5: Report
 
@@ -125,5 +90,5 @@ Tell the user, briefly:
 - how many prospects, and how many are past sponsors
 - the top 5, one line each
 - anything you couldn't find good evidence for
-- next step: the Head ticks the companies worth researching, then run `/fact-sheet`
-  on those
+- next step: a Head approves the list in the portal (Approvals), unticking any
+  company not worth pursuing; then run `/fact-sheet` on the approved companies

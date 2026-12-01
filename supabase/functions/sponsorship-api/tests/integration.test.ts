@@ -1,0 +1,257 @@
+// Integration tests against a local Supabase (`supabase start`, migrations applied).
+//   SPONSORSHIP_TEST_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+//   deno test --no-config -A supabase/functions/sponsorship-api/tests/integration.test.ts
+// Wipes the sp_* tables of the database it is pointed at: never point it at production.
+import { assert, assertEquals, assertRejects, assertStringIncludes } from "jsr:@std/assert@1";
+import { approveDraft, rejectDraft } from "../lib/approvals.ts";
+import { type Caller, createSessionToken } from "../lib/auth.ts";
+import { connect } from "../lib/db.ts";
+import { handle } from "../lib/portal.ts";
+import { buildMirror, loadMirror } from "../lib/sheet.ts";
+
+const DB_URL = Deno.env.get("SPONSORSHIP_TEST_DB_URL") ?? "";
+if (!/127\.0\.0\.1|localhost/.test(DB_URL)) throw new Error("Set SPONSORSHIP_TEST_DB_URL to a LOCAL database.");
+const SECRET = "test-session-secret-".padEnd(40, "x");
+Deno.env.set("SUPABASE_DB_URL", DB_URL);
+Deno.env.set("SPONSORSHIP_SESSION_SECRET", SECRET);
+Deno.env.set("SPONSORSHIP_CRON_SECRET", "cron-secret");
+const { serve } = await import("../lib/server.ts");
+
+const sql = connect(DB_URL);
+const opts = { sanitizeOps: false, sanitizeResources: false };
+
+const admin: Caller = { email: "president@aucegypt.edu", name: "P", role: "admin", via: "portal" };
+const head: Caller = { email: "head@aucegypt.edu", name: "H", role: "head", via: "portal" };
+const member: Caller = { email: "member@aucegypt.edu", name: "M", role: "member", via: "connector" };
+const viewer: Caller = { email: "viewer@aucegypt.edu", name: "V", role: "viewer", via: "connector" };
+
+const SRC = "https://example.com/csr";
+const brief = {
+  title: "Ramadan Packs 2027", one_liner: "8,000 food packs for families in Ramadan.", what_happens: "Packing days and distribution.",
+  audience: { size: "8,000 families", who: "Families in need across Egypt" }, reach_channels: ["Instagram 40k"],
+  ask: { money_egp: 3360000, in_kind: ["rice", "oil"] }, tiers: [], ideal_sponsor_profile: { sectors: ["FMCG"], why: "Ramadan giving" },
+  assumptions: [],
+};
+const prospect = (name: string, domain: string) => ({
+  name, domain, sector: "Banking", fit_score: 4, previously_sponsored: false, sponsor_type: "money",
+  why_fit: "Runs Ramadan campaigns", source_urls: [SRC],
+});
+const sheet = (domain: string, angle = "Your Ramadan giving, at scale") => ({
+  company: "Banque Misr", domain, sector: "Banking",
+  what_they_fund: [{ text: "Funds education", source_url: SRC }], csr_focus: [], past_student_or_ngo_sponsorships: [],
+  size_signal: null, recent_news: [], unknowns: ["Budget"], angle_for_this_event: angle, angle_source_urls: [SRC],
+});
+
+async function wipe() {
+  await sql`truncate sp_updates, sp_prospects, sp_fact_sheets, sp_drafts, sp_companies, sp_events, sp_tokens, sp_exports, sp_users cascade`;
+  for (const u of [admin, head, member, viewer]) {
+    await sql`insert into sp_users (email, name, role) values (${u.email}, ${u.name}, ${u.role})`;
+  }
+}
+
+let rpcId = 0;
+async function mcp(token: string, method: string, params: unknown = {}) {
+  const response = await serve(new Request("http://localhost/sponsorship-api/mcp", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+  }));
+  const text = await response.text();
+  if (response.status !== 200) return { status: response.status, text };
+  const line = text.split("\n").find((l) => l.startsWith("data:"));
+  const body = JSON.parse(line ? line.slice(5) : text);
+  return { status: 200, body };
+}
+async function tool(token: string, name: string, args: unknown = {}) {
+  const r = await mcp(token, "tools/call", { name, arguments: args });
+  assertEquals(r.status, 200, r.text);
+  const result = r.body.result;
+  const text = result.content[0].text;
+  return { isError: Boolean(result.isError), text, value: result.isError ? null : JSON.parse(text) };
+}
+async function tokenFor(caller: Caller) {
+  return ((await handle(sql, { ...caller, via: "portal" }, "token_create", { label: "test" })) as { token: string }).token;
+}
+async function portal(caller: Caller, action: string, body: Record<string, unknown> = {}) {
+  const { token } = await createSessionToken(caller.email, SECRET);
+  const r = await serve(new Request("http://localhost/sponsorship-api/portal", {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ action, ...body }),
+  }));
+  return { status: r.status, body: await r.json() };
+}
+
+Deno.test({ name: "API roles cannot read sp_* tables (RLS + revoked grants)", ...opts, fn: async () => {
+  await wipe();
+  for (const role of ["anon", "authenticated"]) {
+    await assertRejects(
+      () => sql.begin(async (tx) => {
+        await tx.unsafe(`set local role ${role}`);
+        await tx`select * from sp_users`;
+      }),
+      Error,
+      "permission denied",
+    );
+  }
+  // And through Supabase's REST API with the public key.
+  const rest = Deno.env.get("SPONSORSHIP_TEST_REST_URL");
+  if (rest) {
+    const r = await fetch(`${rest}/rest/v1/sp_users?select=*`, { headers: { apikey: Deno.env.get("SPONSORSHIP_TEST_ANON_KEY") ?? "" } });
+    const body = await r.text();
+    assert(r.status >= 400 || body === "[]", `REST exposed sp_users: ${r.status} ${body}`);
+  }
+}});
+
+Deno.test({ name: "MCP: auth, kill switch, tools list", ...opts, fn: async () => {
+  await wipe();
+  assertEquals((await mcp("", "tools/list")).status, 401);
+  assertEquals((await mcp("rsp_" + "a".repeat(43), "tools/list")).status, 401);
+  const token = await tokenFor(member);
+  const list = await mcp(token, "tools/list");
+  const names = list.body.result.tools.map((t: { name: string }) => t.name).sort();
+  assertEquals(names, ["get_event", "get_fact_sheet", "get_latest_draft", "list_companies", "list_events", "save_event_brief",
+    "save_fact_sheet", "save_prospect_angle", "save_prospect_list", "save_update", "whoami"]);
+  assertEquals((await tool(token, "whoami")).value.role, "member");
+
+  Deno.env.set("SPONSORSHIP_API_DISABLED", "true");
+  assertEquals((await mcp(token, "tools/list")).status, 503);
+  Deno.env.delete("SPONSORSHIP_API_DISABLED");
+
+  // Revoked token, then a deactivated user, both stop working at once.
+  const [{ id }] = await sql`select id from sp_tokens where email = ${member.email}`;
+  await handle(sql, member, "token_revoke", { id });
+  assertEquals((await mcp(token, "tools/list")).status, 401);
+  const token2 = await tokenFor(member);
+  await handle(sql, admin, "user_save", { email: member.email, role: "member", active: false });
+  assertEquals((await mcp(token2, "tools/list")).status, 401);
+}});
+
+Deno.test({ name: "Full flow: brief -> list -> fact sheet -> update, with approvals", ...opts, fn: async () => {
+  await wipe();
+  const token = await tokenFor(member);
+  const viewerToken = await tokenFor(viewer);
+
+  // Viewers can read but not save.
+  const denied = await tool(viewerToken, "save_event_brief", { brief });
+  assert(denied.isError); assertStringIncludes(denied.text, "Only");
+
+  const saved = await tool(token, "save_event_brief", { brief });
+  assertEquals(saved.value.event_slug, "ramadan-packs-2027");
+  const slug = saved.value.event_slug;
+  await approveDraft(sql, head, saved.value.draft_id, {}, 90);
+  assertEquals((await tool(token, "get_event", { event_slug: slug })).value.brief.title, "Ramadan Packs 2027");
+
+  // Contact details are refused; bad URLs are refused.
+  const leaky = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [{ ...prospect("BM", "bm.eg"), why_fit: "Call 01012345678" }] } });
+  assert(leaky.isError); assertStringIncludes(leaky.text, "contact");
+  const badUrl = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [{ ...prospect("BM", "bm.eg"), source_urls: ["javascript:alert(1)"] }] } });
+  assert(badUrl.isError);
+
+  // Saving again supersedes the older pending list.
+  const first = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [prospect("BM", "bm.eg")] } });
+  const second = await tool(token, "save_prospect_list", {
+    event_slug: slug,
+    list: { prospects: [prospect("Banque Misr", "https://www.BanqueMisr.com/en"), prospect("CIB", "cibeg.com"), prospect("NBE", "nbe.com.eg")] },
+  });
+  assertEquals((await sql`select status from sp_drafts where id = ${first.value.draft_id}`)[0].status, "superseded");
+  await assertRejects(() => approveDraft(sql, head, first.value.draft_id, {}, 90), Error, "newer version");
+
+  // Members cannot approve; heads can, unticking one.
+  await assertRejects(() => approveDraft(sql, { ...member, via: "portal" }, second.value.draft_id, {}, 90), Error, "Only");
+  const approved = await approveDraft(sql, head, second.value.draft_id, { remove: [2] }, 90);
+  assertStringIncludes(approved.message, "2 prospects");
+  const [d] = await sql`select removed_count, edited, approved_payload from sp_drafts where id = ${second.value.draft_id}`;
+  assertEquals(d.removed_count, 1); assertEquals(d.approved_payload.prospects.length, 2);
+  const event = (await tool(token, "get_event", { event_slug: slug })).value;
+  assertEquals(event.prospects.map((p: { domain: string }) => p.domain).sort(), ["banquemisr.com", "cibeg.com"]);
+  assert(!("contact_email" in event.prospects[0]));
+
+  // Approving twice at once: exactly one wins.
+  const fs1 = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: sheet("banquemisr.com") });
+  assertEquals(fs1.value.kind, "fact_sheet");
+  const races = await Promise.allSettled([
+    approveDraft(sql, head, fs1.value.draft_id, {}, 90), approveDraft(sql, admin, fs1.value.draft_id, {}, 90),
+  ]);
+  assertEquals(races.filter((r) => r.status === "fulfilled").length, 1);
+  assertEquals((await sql`select count(*)::int as n from sp_fact_sheets`)[0].n, 1);
+  const library = (await tool(token, "get_fact_sheet", { domain: "banquemisr.com" })).value;
+  assertEquals(library.stale, false); assert(!("angle_for_this_event" in library.sheet));
+
+  // A current sheet is reused: only the angle is saved.
+  const fs2 = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: sheet("banquemisr.com", "New angle") });
+  assertEquals(fs2.value.kind, "prospect_angle");
+  await approveDraft(sql, head, fs2.value.draft_id, {}, 90);
+  const bm = (await tool(token, "get_event", { event_slug: slug })).value.prospects.find((p: { domain: string }) => p.domain === "banquemisr.com");
+  assertEquals(bm.angle, "New angle");
+
+  // ...but a stale one is researched again.
+  await sql`update sp_fact_sheets set stale_after = now() - interval '1 day'`;
+  const fs3 = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: sheet("banquemisr.com") });
+  assertEquals(fs3.value.kind, "fact_sheet");
+
+  // Edited approval is recorded.
+  await approveDraft(sql, head, fs3.value.draft_id, { payload: { ...sheet("banquemisr.com"), unknowns: ["Budget", "Contact person"] } }, 90);
+  assertEquals((await sql`select edited from sp_drafts where id = ${fs3.value.draft_id}`)[0].edited, true);
+
+  // Rejection needs a reason, and Claude can read it back.
+  const fs4 = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: { ...sheet("cibeg.com"), company: "CIB" } });
+  await assertRejects(() => rejectDraft(sql, head, fs4.value.draft_id, " "), Error, "why");
+  await rejectDraft(sql, head, fs4.value.draft_id, "Find their 2026 CSR report");
+  const latest = (await tool(token, "get_latest_draft", { kind: "fact_sheet", event_slug: slug, domain: "cibeg.com" })).value;
+  assertEquals(latest.status, "rejected"); assertEquals(latest.reject_reason, "Find their 2026 CSR report");
+
+  // Updates: contacts stripped, stage only suggested.
+  const up = await tool(token, "save_update", {
+    event_slug: slug, domain: "banquemisr.com",
+    update: { summary: "Met Sara (sara@bm.com.eg, 0122 345 6789). Interested.", next_step: "Send deck", proposed_stage: "in_discussion" },
+  });
+  assertEquals(up.value.contacts_removed, true);
+  const [u] = await sql`select summary from sp_updates`;
+  assert(!u.summary.includes("@") && !u.summary.includes("6789"), u.summary);
+  const [p] = await sql`select p.id, p.stage, p.proposed_stage from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
+  assertEquals([p.stage, p.proposed_stage], ["approved", "in_discussion"]);
+
+  // Portal: members edit contacts but not stage unless owner; owner accepts the suggestion.
+  assertEquals((await portal(member, "prospect_update", { id: p.id, contact_email: "sara@bm.com.eg" })).status, 200);
+  assertEquals((await portal(member, "prospect_update", { id: p.id, accept_proposed: true })).status, 403);
+  assertEquals((await portal(member, "prospect_update", { id: p.id, owner_email: member.email })).status, 200);
+  assertEquals((await portal(member, "prospect_update", { id: p.id, accept_proposed: true })).status, 200);
+  const [after] = await sql`select stage, proposed_stage, contact_email from sp_prospects where id = ${p.id}`;
+  assertEquals([after.stage, after.proposed_stage], ["in_discussion", null]);
+  assertEquals((await portal(viewer, "prospect_update", { id: p.id, notes: "x" })).status, 403);
+
+  // Viewers see the pipeline without contacts; members see contacts.
+  const vp = await portal(viewer, "pipeline", { event_slug: slug });
+  assert(!("contact_email" in vp.body.prospects[0]));
+  const mp = await portal(member, "pipeline", { event_slug: slug });
+  assert(mp.body.prospects.some((x: { contact_email: string }) => x.contact_email === "sara@bm.com.eg"));
+
+  // The Sheet mirror never carries contacts or notes.
+  const tabs = await loadMirror(sql);
+  assert(!JSON.stringify(tabs).includes("sara@bm.com.eg"));
+  assertEquals(tabs.Pipeline.length, 2 + 2);
+}});
+
+Deno.test({ name: "Portal: sessions, admin rules, token cap, cron secret", ...opts, fn: async () => {
+  await wipe();
+  const noSession = await serve(new Request("http://localhost/sponsorship-api/portal", { method: "POST", body: JSON.stringify({ action: "me" }) }));
+  assertEquals(noSession.status, 401);
+  assertEquals((await portal(head, "users")).status, 403);
+  assertEquals((await portal(admin, "user_save", { email: admin.email, role: "head" })).status, 400);
+  assertEquals((await portal(admin, "user_save", { email: "New@AUCegypt.edu", role: "member" })).status, 200);
+  assertEquals((await sql`select role from sp_users where email = 'new@aucegypt.edu'`)[0].role, "member");
+  for (let i = 0; i < 5; i++) assertEquals((await portal(member, "token_create")).status, 200);
+  assertEquals((await portal(member, "token_create")).status, 400);
+  // Tokens are stored hashed only.
+  const created = (await portal(head, "token_create")).body.token;
+  assertEquals((await sql`select count(*)::int as n from sp_tokens where token_hash = ${created}`)[0].n, 0);
+  const cron = await serve(new Request("http://localhost/sponsorship-api/cron/export", { method: "POST", headers: { "x-cron-secret": "wrong" } }));
+  assertEquals(cron.status, 403);
+}});
+
+Deno.test("buildMirror only has whitelisted columns", () => {
+  const tabs = buildMirror([], [{ event_title: "E", company: "C", domain: "c.com", contact_email: "x@y.com", notes: "secret" }], []);
+  assert(!JSON.stringify(tabs).includes("x@y.com") && !JSON.stringify(tabs).includes("secret"));
+});
+
+Deno.test({ name: "close db", ...opts, fn: async () => { await sql.end(); } });

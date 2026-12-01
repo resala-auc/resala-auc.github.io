@@ -9,6 +9,8 @@ dist/
 # Claude Code plugin manifests for the sponsorship agent.
 !.claude-plugin/marketplace.json
 !plugins/**/.claude-plugin/plugin.json
+!plugins/**/.mcp.json
+!plugins/**/evals/mocks/**/_tools.json
 .gstack/
 # Local output of the sponsorship skills (company research). Never committed.
 sponsorship-research/
@@ -27,3 +29,4 @@ sponsorship-research/
 /guides/
 /tasks/
 /world-cup/
+plugins/sponsorship/evals/results/
