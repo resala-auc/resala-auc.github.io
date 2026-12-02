@@ -83,12 +83,40 @@ event's colors lead the cover, bars and highlights, and Resala's identity stays.
 - Else the deck is Resala's own look. Mention that they can share the event's
   flyer to theme it; don't hold the deck up for it.
 
-## Step 3: Save
+## Step 3: Preview and save
 
-Show the user the deck slide by slide (cover, why you, their priorities, the event,
-the offer, proof, concerns, next step), say which look it will use (Resala only, or
-Resala blended with the event's colors), and ask if anything is wrong. Then call
-`save_personalized_deck`. The tool's input format is the exact format. If it returns
+**In the Claude app (claude.ai, desktop, phone), show a visual preview** as an
+artifact before saving: one HTML page with one 16:9 card per slide, stacked, drawn
+the way the Google Slides file will look, so the user sees both the content and the
+look. Title it "Preview: <company> deck". Slides, in order: cover, Why <company>,
+What matters to you, <event title> (the brief's one-liner, audience, reach), The
+partnership: <package> (contribution, in kind, benefits), What we've done (if any
+proof), Your questions, answered (if any concerns), and a closing "Next step".
+
+Draw it like this (it must match what the server makes):
+- **Cover and closing slide:** background = the theme's `primary` (deck theme, else
+  the brief's), or Resala deep blue `#27328a` with no theme. Text white on dark
+  backgrounds, `#27328a` on light ones. The round logo top-left; a short accent line
+  under the title (theme `accent`, else `secondary`, else orange `#ff9933`); a strip
+  along the bottom in `#27328a` (orange `#ff9933` when there's no theme).
+- **Content slides:** white, a thin bar down the left edge (theme `primary`, or
+  `#27328a`; use `#27328a` if the theme color is too pale to see on white), title in
+  `#27328a`, a short underline in the accent color, body text `#1f2433` with
+  bullets, a small footer "Resala AUC × <company> · <event>" and the logo bottom-right.
+- **Fonts:** Fredoka One for titles, Roboto Slab for the cover subtitle, Noto Sans for
+  the rest (Google Fonts; fall back to rounded / serif / sans-serif if they don't load).
+- **Logo:** `https://resala-auc.github.io/sponsorship/resala-logo.png`. If it doesn't
+  load, draw a deep-blue circle with "RESALA AUC" in white.
+
+Under the slides, one line: "Preview only. After a Head approves the deck, the
+Google Slides file is made from the approved version." The preview contains exactly
+the deck you're about to save: no extra facts, no contact details.
+
+**In Claude Code** (no visual preview there), show the deck slide by slide as text.
+
+Either way, say which look it uses (Resala only, or Resala blended with the event's
+colors), and ask if anything is wrong; update the preview when they change something.
+Then call `save_personalized_deck`. The tool's input format is the exact format. If it returns
 an error, fix what it says and save again.
 
 ## Step 4: Report

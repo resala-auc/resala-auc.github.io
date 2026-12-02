@@ -15,7 +15,7 @@ https://resala-auc.github.io/sponsorship/
 | `/fact-sheet` | Writes a fully sourced fact sheet on each approved company, plus the angle for this event. Reuses the shared library when a sheet is still current |
 | `/general-pitch` | Writes the event's pitch (the story, what sponsors get, proof) and a first-contact email |
 | `/log-update` | Logs a call, meeting or WhatsApp chat with a sponsor: what they care about, their objections and asks, and the next step (contact details are never saved) |
-| `/personalized-deck` | Writes a deck for one company from the pitch, its fact sheet and what it said in discussions. After approval, the portal makes it into Google Slides |
+| `/personalized-deck` | Writes a deck for one company from the pitch, its fact sheet and what it said in discussions, with a visual preview in the Claude app. After approval, the portal makes it into Google Slides |
 
 How it flows: `/event-brief` → Head approves → `/prospect-list` → Head approves
 (unticks weak ones) → `/fact-sheet` → Head checks sources and approves →
