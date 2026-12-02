@@ -7,7 +7,7 @@
     {
       "name": "sponsorship",
       "source": "./plugins/sponsorship",
-      "description": "Sponsorship agent for Resala AUC: event briefs, sponsor prospect lists, sourced fact sheets and conversation logs, saved to the team portal for a Head to approve."
+      "description": "Sponsorship agent for Resala AUC: event briefs, sponsor prospect lists, sourced fact sheets, pitches, conversation logs and personalized decks, saved to the team portal for a Head to approve."
     }
   ]
 }

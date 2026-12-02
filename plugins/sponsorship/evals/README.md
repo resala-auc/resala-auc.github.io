@@ -11,6 +11,8 @@ is needed except where a case allows it.
 | `setup-pasted-token` | A connection pasted into the chat is not repeated, and the user is told to revoke it |
 | `fact-sheet-reuses-library` | A current library sheet is reused (angle only), not researched again |
 | `event-brief-no-invention` | Missing tiers, budget and reach are listed as assumptions, never invented |
+| `general-pitch-no-invented-proof` | A first-year event's pitch claims no past results; proof comes only from the brief or the organizer |
+| `personalized-deck-uses-discussion` | The deck answers what the sponsor said (priorities, the open objection, asks, budget), with no invented facts or contacts |
 
 Run from `plugins/sponsorship/` (uses your own Claude plan; keep the report local):
 

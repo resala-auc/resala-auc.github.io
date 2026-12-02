@@ -10,6 +10,7 @@ import { z } from "./deps.ts";
 import { STAGES } from "./schemas.ts";
 import { decide, describeConnect } from "./oauth.ts";
 import { exportMirror } from "./sheet.ts";
+import { buildDeck } from "./slides.ts";
 import { eventBySlug, listEvents } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
 
@@ -109,9 +110,10 @@ export async function handle(
       const prospects = await sql`
         select p.id, c.name as company, c.domain, c.sector, p.fit_score, p.why_fit, p.sponsor_type, p.angle,
                p.stage, p.proposed_stage, p.owner_email, p.last_contact, p.updated_at,
+               p.deck, p.deck_url, p.deck_made_at,
                ${showContacts ? sql`p.contact_name, p.contact_email, p.contact_phone, p.notes,` : sql``}
                (select coalesce(json_agg(u order by u.created_at desc), '[]'::json) from (
-                  select summary, next_step, next_step_date, proposed_stage, author_email, created_at, happened_on
+                  select summary, next_step, next_step_date, proposed_stage, author_email, created_at, happened_on, details
                   from sp_updates x where x.prospect_id = p.id order by happened_on desc, created_at desc limit 10) u) as updates
         from sp_prospects p join sp_companies c on c.id = p.company_id
         where p.event_id = ${event.id}
@@ -120,6 +122,10 @@ export async function handle(
     }
     case "prospect_update":
       return await updateProspect(sql, caller, body);
+    case "deck_build": {
+      const input = parse(z.object({ id: Id, again: z.boolean().default(false) }), body);
+      return await makeDeck(sql, caller, input.id, input.again);
+    }
 
     /* ----- Library ----- */
     case "library": {
@@ -247,6 +253,44 @@ export async function handle(
 
     default:
       throw new InputError(`Unknown action "${action}".`);
+  }
+}
+
+/**
+ * Makes the prospect's approved deck into Google Slides (owner or a head).
+ * One build at a time per prospect; a finished one is returned as is unless
+ * `again` (the old file stays in Drive).
+ */
+export async function makeDeck(
+  sql: Sql, caller: Caller, id: string, again: boolean, build = buildDeck,
+): Promise<{ deck_url: string; message: string }> {
+  requireRole(caller, "member", "make decks");
+  const [p] = await sql`
+    select p.owner_email, p.deck, p.deck_url, e.title, e.brief
+    from sp_prospects p join sp_events e on e.id = p.event_id where p.id = ${id}`;
+  if (!p) throw new InputError("That prospect does not exist.");
+  if (p.owner_email !== caller.email && !atLeast(caller, "head")) {
+    throw new AuthError("Only this prospect's owner or a Head can make its deck.");
+  }
+  if (!p.deck) throw new InputError("No approved deck yet. Run /personalized-deck in Claude, then approve it in Approvals.");
+  if (p.deck_url && !again) return { deck_url: p.deck_url, message: "The deck is already made." };
+  const [claimed] = await sql`
+    update sp_prospects set deck_started_at = now()
+    where id = ${id} and deck is not null and (${again} or deck_url is null)
+      and (deck_started_at is null or deck_started_at < now() - interval '3 minutes')
+    returning deck, deck_draft_id`;
+  if (!claimed) throw new InputError("The deck is being made right now. Wait a minute and refresh.");
+  try {
+    const url = await build(claimed.deck, { title: p.title, brief: p.brief });
+    // Only if the deck wasn't replaced by a newer approved version meanwhile.
+    const [done] = await sql`
+      update sp_prospects set deck_url = ${url}, deck_made_at = now(), deck_started_at = null
+      where id = ${id} and deck_draft_id is not distinct from ${claimed.deck_draft_id} returning id`;
+    if (!done) throw new InputError("A newer version of the deck was approved while this one was being made. Make the deck again.");
+    return { deck_url: url, message: "Made the deck in Google Slides. Check it, then send it from Drive." };
+  } catch (error) {
+    await sql`update sp_prospects set deck_started_at = null where id = ${id}`;
+    throw error;
   }
 }
 

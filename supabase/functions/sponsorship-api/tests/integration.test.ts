@@ -6,7 +6,7 @@ import { assert, assertEquals, assertRejects, assertStringIncludes } from "jsr:@
 import { approveDraft, rejectDraft } from "../lib/approvals.ts";
 import { type Caller, createSessionToken } from "../lib/auth.ts";
 import { connect } from "../lib/db.ts";
-import { handle } from "../lib/portal.ts";
+import { handle, makeDeck } from "../lib/portal.ts";
 import { buildMirror, loadMirror } from "../lib/sheet.ts";
 
 const DB_URL = Deno.env.get("SPONSORSHIP_TEST_DB_URL") ?? "";
@@ -116,8 +116,8 @@ Deno.test({ name: "MCP: auth, kill switch, tools list", ...opts, fn: async () =>
   const token = await tokenFor(member);
   const list = await mcp(token, "tools/list");
   const names = list.body.result.tools.map((t: { name: string }) => t.name).sort();
-  assertEquals(names, ["get_event", "get_fact_sheet", "get_latest_draft", "list_companies", "list_events", "save_event_brief",
-    "save_fact_sheet", "save_prospect_angle", "save_prospect_list", "save_update", "whoami"]);
+  assertEquals(names, ["get_event", "get_fact_sheet", "get_latest_draft", "get_prospect", "list_companies", "list_events", "save_event_brief",
+    "save_fact_sheet", "save_general_pitch", "save_personalized_deck", "save_prospect_angle", "save_prospect_list", "save_update", "whoami"]);
   assertEquals((await tool(token, "whoami")).value.role, "member");
 
   Deno.env.set("SPONSORSHIP_API_DISABLED", "true");
@@ -483,6 +483,132 @@ Deno.test({ name: "Claude app connection: discovery, register, allow, token, ref
   })}`, { redirect: "manual" }));
   assertEquals(localAuth.status, 302);
   assertStringIncludes(localAuth.headers.get("location")!, "resala-auc.github.io");
+}});
+
+Deno.test({ name: "Phase 3: general pitch, discussion details, personalized deck, Google Slides", ...opts, fn: async () => {
+  await wipe();
+  const token = await tokenFor(member);
+  const pitch = {
+    headline: "8,000 Ramadan packs", summary: "We pack and deliver food.", the_need: "Families in need.",
+    what_sponsors_get: ["Logo on every pack"], call_to_action: "A 20-minute call",
+    proof_points: [{ text: "6,500 packs last year", source: "organizer" }],
+    outreach_email: { subject: "Ramadan with [Company]", body: "Dear [contact's name], ..." },
+  };
+  const deck = {
+    company: "Banque Misr", title: "Feeding families with Banque Misr", why_you: "You fund Ramadan giving.",
+    their_priorities: [{ priority: "Visible impact", how_we_meet_it: "Branded packs" }], concerns_answered: [],
+    package: { name: "Gold", amount_egp: 250000, in_kind: [], benefits: ["Logo on packs"] },
+    proof_points: [{ text: "6,500 packs last year", source: "event brief" }], next_step: "Meet on 10 Jan", source_urls: [SRC],
+  };
+
+  // The pitch needs the approved brief.
+  const saved = await tool(token, "save_event_brief", { brief });
+  const slug = saved.value.event_slug;
+  const early = await tool(token, "save_general_pitch", { event_slug: slug, pitch });
+  assert(early.isError && early.text.includes("no approved brief"), early.text);
+  await approveDraft(sql, head, saved.value.draft_id, {}, 90);
+
+  const p1 = await tool(token, "save_general_pitch", { event_slug: slug, pitch });
+  assert(!p1.isError, p1.text);
+  const p2 = await tool(token, "save_general_pitch", { event_slug: slug, pitch: { ...pitch, headline: "Better headline" } });
+  const [{ status }] = await sql`select status from sp_drafts where id = ${p1.value.draft_id}`;
+  assertEquals(status, "superseded");
+  await approveDraft(sql, head, p2.value.draft_id, {}, 90);
+  assertEquals((await tool(token, "get_event", { event_slug: slug })).value.pitch.headline, "Better headline");
+  assertEquals((await tool(token, "get_latest_draft", { kind: "general_pitch", event_slug: slug })).value.status, "approved");
+
+  // A deck only for an approved prospect.
+  const notYet = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck });
+  assert(notYet.isError && notYet.text.includes("not an approved prospect"), notYet.text);
+  const list = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [prospect("Banque Misr", "banquemisr.com")] } });
+  await approveDraft(sql, head, list.value.draft_id, {}, 90);
+  const [p] = await sql`select id from sp_prospects`;
+  await sql`update sp_prospects set contact_name = 'Mona Secret', contact_email = 'mona@bm.com', notes = 'private note' where id = ${p.id}`;
+
+  // Discussion details: saved with contacts stripped, returned by get_prospect.
+  const upd = await tool(token, "save_update", {
+    event_slug: slug, domain: "banquemisr.com",
+    update: {
+      summary: "Met their CSR team.", next_step: "Send deck",
+      discussion: { sponsor_priorities: ["Visible impact"], objections: [{ concern: "Reporting? email r@bm.com", resolved: false }], asks: ["Logo"] },
+    },
+  });
+  assert(!upd.isError && upd.value.contacts_removed, upd.text);
+  const got = await tool(token, "get_prospect", { event_slug: slug, domain: "banquemisr.com" });
+  assert(!got.isError, got.text);
+  assertEquals(got.value.updates[0].details.sponsor_priorities, ["Visible impact"]);
+  assertEquals(got.value.updates[0].details.objections[0].concern, "Reporting? email [email removed]");
+  assertEquals(got.value.event.pitch.headline, "Better headline");
+  for (const secret of ["Mona Secret", "mona@bm.com", "private note"]) assert(!got.text.includes(secret), `get_prospect leaked ${secret}`);
+  assert(!("id" in got.value.prospect));
+
+  // Deck: saved, approved, then made into Slides (Google faked).
+  const d1 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck });
+  assert(!d1.isError, d1.text);
+  const contact = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, next_step: "Call 0101 234 5678" } });
+  assert(contact.isError, contact.text);
+  await approveDraft(sql, head, d1.value.draft_id, {}, 90);
+  let [row] = await sql`select deck, deck_url, deck_draft_id from sp_prospects where id = ${p.id}`;
+  assertEquals(row.deck.title, deck.title);
+  assertEquals(row.deck_url, null);
+
+  // Only the owner or a head; viewers and other members can't.
+  await assertRejects(() => makeDeck(sql, member, p.id, false, () => Promise.resolve("x")), Error, "owner or a Head");
+  let builds = 0;
+  const fake = (d: Record<string, unknown>, e: Record<string, unknown>) => {
+    builds++;
+    assertEquals(d.title, deck.title);
+    assertEquals(e.title, "Ramadan Packs 2027");
+    return Promise.resolve(`https://docs.google.com/presentation/d/fake${builds}/edit`);
+  };
+  const made = await makeDeck(sql, head, p.id, false, fake);
+  assertEquals(made.deck_url, "https://docs.google.com/presentation/d/fake1/edit");
+  assertEquals((await makeDeck(sql, head, p.id, false, fake)).deck_url, made.deck_url); // already made: no second file
+  assertEquals(builds, 1);
+  assertEquals((await makeDeck(sql, head, p.id, true, fake)).deck_url, "https://docs.google.com/presentation/d/fake2/edit");
+
+  // A failed build releases the lock and keeps the old link.
+  await assertRejects(() => makeDeck(sql, head, p.id, true, () => Promise.reject(new Error("Google down"))), Error, "Google down");
+  [row] = await sql`select deck_url, deck_started_at from sp_prospects where id = ${p.id}`;
+  assertEquals(row.deck_started_at, null);
+  assertEquals(row.deck_url, "https://docs.google.com/presentation/d/fake2/edit");
+
+  // Two clicks at once: one builds, the other is told to wait.
+  let release!: () => void;
+  const slow = () => new Promise<string>((resolve) => { release = () => resolve("https://docs.google.com/presentation/d/slow/edit"); });
+  const first = makeDeck(sql, head, p.id, true, slow);
+  await new Promise((r) => setTimeout(r, 100));
+  await assertRejects(() => makeDeck(sql, head, p.id, true, fake), Error, "being made right now");
+  release();
+  await first;
+
+  // A newer deck approved mid-build: the old build's link is not stored.
+  let finish!: () => void;
+  const racing = makeDeck(sql, head, p.id, true, () => new Promise<string>((resolve) => { finish = () => resolve("https://docs.google.com/presentation/d/old/edit"); }));
+  await new Promise((r) => setTimeout(r, 100));
+  const d2 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 2" } });
+  await approveDraft(sql, head, d2.value.draft_id, {}, 90);
+  finish();
+  await assertRejects(() => racing, Error, "newer version");
+  [row] = await sql`select deck, deck_url from sp_prospects where id = ${p.id}`;
+  assertEquals(row.deck.title, "Version 2");
+  assertEquals(row.deck_url, null);
+
+  // Not configured: a readable message through the portal, and the lock is released.
+  Deno.env.delete("SPONSORSHIP_DECK_FOLDER_ID");
+  const portalBuild = await portal(head, "deck_build", { id: p.id });
+  assertEquals(portalBuild.status, 400);
+  assertStringIncludes(portalBuild.body.error, "SPONSORSHIP_DECK_FOLDER_ID");
+  [row] = await sql`select deck_started_at from sp_prospects where id = ${p.id}`;
+  assertEquals(row.deck_started_at, null);
+
+  // The pipeline shows the deck and the discussion; the Sheet copy gets the link.
+  const pipe = await portal(head, "pipeline", { event_slug: slug });
+  assertEquals(pipe.body.prospects[0].deck.title, "Version 2");
+  assertEquals(pipe.body.prospects[0].updates[0].details.asks, ["Logo"]);
+  await sql`update sp_prospects set deck_url = 'https://docs.google.com/presentation/d/z/edit' where id = ${p.id}`;
+  const mirror = await loadMirror(sql);
+  assertEquals(mirror.Pipeline[2].at(-1), "https://docs.google.com/presentation/d/z/edit");
 }});
 
 Deno.test("buildMirror only has whitelisted columns", () => {

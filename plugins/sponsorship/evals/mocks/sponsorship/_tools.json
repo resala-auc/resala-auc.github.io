@@ -31,7 +31,7 @@
   {
    "name": "get_event",
    "title": "Get an event",
-   "description": "An event's approved brief and its approved prospects: fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
+   "description": "An event's approved brief, approved general pitch, and its approved prospects: fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
    "inputSchema": {
     "type": "object",
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -99,7 +99,7 @@
   {
    "name": "get_latest_draft",
    "title": "Get the latest draft",
-   "description": "The most recent draft of a kind for an event (and company, for fact sheets and angles), with its status. If it was rejected, reject_reason says what the Head wants changed; fix that and save again.",
+   "description": "The most recent draft of a kind for an event (and company, for fact sheets, angles and decks), with its status. If it was rejected, reject_reason says what the Head wants changed; fix that and save again.",
    "inputSchema": {
     "type": "object",
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -110,7 +110,9 @@
        "event_brief",
        "prospect_list",
        "fact_sheet",
-       "prospect_angle"
+       "prospect_angle",
+       "general_pitch",
+       "personalized_deck"
       ]
      },
      "event_slug": {
@@ -129,6 +131,37 @@
     "required": [
      "kind",
      "event_slug"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "get_prospect",
+   "title": "Get a prospect",
+   "description": "Everything about one approved prospect for writing its deck: the event's brief and pitch, why it fits, the angle, the current library fact sheet, every logged update with the sponsor's priorities and objections, and the deck approved so far. Contact details are never included.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "The company's library key, e.g. \"banquemisr.com\" or \"nestle.com-egypt\"."
+     }
+    },
+    "required": [
+     "event_slug",
+     "domain"
     ]
    },
    "annotations": {
@@ -702,9 +735,326 @@
    }
   },
   {
+   "name": "save_general_pitch",
+   "title": "Save the general pitch",
+   "description": "Save the event's general pitch (the story every sponsor hears, plus a first-contact email) as a draft for a Head to approve. Needs the approved brief. Saving again replaces the earlier pending pitch.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "pitch": {
+      "type": "object",
+      "properties": {
+       "headline": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 150,
+        "description": "One line a sponsor remembers."
+       },
+       "summary": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1200,
+        "description": "The pitch in one paragraph: the event, who it helps, why sponsoring it matters."
+       },
+       "the_need": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000,
+        "description": "Who the event helps and why it is needed, in plain words."
+       },
+       "what_sponsors_get": {
+        "minItems": 1,
+        "maxItems": 10,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 250
+        },
+        "description": "What a sponsor gets, from the brief's tiers and reach."
+       },
+       "proof_points": {
+        "maxItems": 8,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 500,
+           "description": "The point, e.g. 'Last Ramadan we delivered 6,500 packs'."
+          },
+          "source": {
+           "type": "string",
+           "maxLength": 2000,
+           "description": "\"event brief\", \"organizer\", or the link to the page that says it."
+          }
+         },
+         "required": [
+          "text",
+          "source"
+         ]
+        }
+       },
+       "call_to_action": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 400,
+        "description": "What we ask the company to do next."
+       },
+       "outreach_email": {
+        "type": "object",
+        "properties": {
+         "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+         },
+         "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000,
+          "description": "A first-contact email. Mark the parts to fill per company in [square brackets], e.g. [their CSR focus]. No names or contact details."
+         }
+        },
+        "required": [
+         "subject",
+         "body"
+        ]
+       }
+      },
+      "required": [
+       "headline",
+       "summary",
+       "the_need",
+       "what_sponsors_get",
+       "proof_points",
+       "call_to_action",
+       "outreach_email"
+      ]
+     }
+    },
+    "required": [
+     "event_slug",
+     "pitch"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "save_personalized_deck",
+   "title": "Save a personalized deck",
+   "description": "Save the deck content written for one approved prospect, as a draft for a Head to approve. After approval, the owner or a Head makes it into Google Slides from the portal. Saving again replaces the earlier pending deck.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "The company's library key, e.g. \"banquemisr.com\" or \"nestle.com-egypt\"."
+     },
+     "deck": {
+      "type": "object",
+      "properties": {
+       "company": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+       },
+       "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 150,
+        "description": "The cover line, written for this company."
+       },
+       "why_you": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1200,
+        "description": "Why this company and this event belong together, in their terms (2-4 sentences)."
+       },
+       "their_priorities": {
+        "minItems": 1,
+        "maxItems": 6,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "priority": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 300,
+           "description": "What the company cares about, as they said it or as their fact sheet shows."
+          },
+          "how_we_meet_it": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 500,
+           "description": "How this event serves that priority."
+          }
+         },
+         "required": [
+          "priority",
+          "how_we_meet_it"
+         ]
+        }
+       },
+       "concerns_answered": {
+        "maxItems": 5,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "concern": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 300,
+           "description": "An objection they raised in a discussion."
+          },
+          "answer": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 600
+          }
+         },
+         "required": [
+          "concern",
+          "answer"
+         ]
+        }
+       },
+       "package": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "The tier offered, from the brief, or a custom name."
+         },
+         "amount_egp": {
+          "type": "number",
+          "minimum": 0
+         },
+         "in_kind": {
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 200
+          },
+          "description": "Goods or services they could give instead of, or as well as, money."
+         },
+         "benefits": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 250
+          },
+          "description": "What they get, adjusted to what they asked for."
+         }
+        },
+        "required": [
+         "name",
+         "in_kind",
+         "benefits"
+        ]
+       },
+       "proof_points": {
+        "maxItems": 6,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 500,
+           "description": "The point, e.g. 'Last Ramadan we delivered 6,500 packs'."
+          },
+          "source": {
+           "type": "string",
+           "maxLength": 2000,
+           "description": "\"event brief\", \"organizer\", or the link to the page that says it."
+          }
+         },
+         "required": [
+          "text",
+          "source"
+         ]
+        }
+       },
+       "next_step": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 400,
+        "description": "The concrete next step proposed to them."
+       },
+       "source_urls": {
+        "maxItems": 10,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 2000
+        },
+        "description": "Pages behind the claims about the company."
+       }
+      },
+      "required": [
+       "company",
+       "title",
+       "why_you",
+       "their_priorities",
+       "concerns_answered",
+       "package",
+       "proof_points",
+       "next_step",
+       "source_urls"
+      ]
+     }
+    },
+    "required": [
+     "event_slug",
+     "domain",
+     "deck"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
    "name": "save_update",
    "title": "Log a conversation update",
-   "description": "Log a summary of a call, meeting or chat with an approved prospect, the next step, and optionally a suggested stage. Saved straight away; emails and phone numbers are removed automatically.",
+   "description": "Log a summary of a call, meeting or chat with an approved prospect, the next step, optionally a suggested stage, and for a real discussion the sponsor's priorities, objections and asks. Saved straight away; emails and phone numbers are removed automatically.",
    "inputSchema": {
     "type": "object",
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -755,6 +1105,69 @@
          "won",
          "lost"
         ]
+       },
+       "discussion": {
+        "description": "For a real discussion (a meeting or a call where they engaged): their priorities, objections and asks.",
+        "type": "object",
+        "properties": {
+         "sponsor_priorities": {
+          "description": "What they said they care about (their goals, audience, CSR themes), in their words.",
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 300
+          }
+         },
+         "objections": {
+          "description": "Doubts or objections they raised.",
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "concern": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 300
+            },
+            "our_answer": {
+             "description": "What we answered, if anything.",
+             "type": "string",
+             "maxLength": 600
+            },
+            "resolved": {
+             "default": false,
+             "type": "boolean"
+            }
+           },
+           "required": [
+            "concern"
+           ]
+          }
+         },
+         "asks": {
+          "description": "What they asked of us (e.g. logo on the bags, a report after the event, employee volunteering).",
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 300
+          }
+         },
+         "budget_signal": {
+          "description": "Anything they said about amounts or budget timing, e.g. 'budget for Q1 is set in December'.",
+          "type": "string",
+          "maxLength": 300
+         },
+         "decision_process": {
+          "description": "Who decides and how, by role (never names), e.g. 'CSR committee meets monthly'.",
+          "type": "string",
+          "maxLength": 300
+         }
+        }
        }
       },
       "required": [

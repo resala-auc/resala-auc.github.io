@@ -1,7 +1,8 @@
 # Resala AUC Sponsorship Agent
 
 Claude skills that take the sponsorship team from an event idea to researched,
-approved sponsor prospects, and keep every sponsor conversation in one place.
+approved sponsor prospects, a pitch, and a deck made for each company, and keep
+every sponsor conversation in one place.
 Claude does the research on your own laptop, with your own Claude plan. A Head
 approves everything in the **portal** before it counts:
 https://resala-auc.github.io/sponsorship/
@@ -12,11 +13,15 @@ https://resala-auc.github.io/sponsorship/
 | `/event-brief` | Turns an event idea, notes or a proposal PDF into a structured brief |
 | `/prospect-list` | Finds 15-20 companies likely to sponsor the event, each with a fit score and source links |
 | `/fact-sheet` | Writes a fully sourced fact sheet on each approved company, plus the angle for this event. Reuses the shared library when a sheet is still current |
-| `/log-update` | Logs a call, meeting or WhatsApp chat with a sponsor and the next step (contact details are never saved) |
+| `/general-pitch` | Writes the event's pitch (the story, what sponsors get, proof) and a first-contact email |
+| `/log-update` | Logs a call, meeting or WhatsApp chat with a sponsor: what they care about, their objections and asks, and the next step (contact details are never saved) |
+| `/personalized-deck` | Writes a deck for one company from the pitch, its fact sheet and what it said in discussions. After approval, the portal makes it into Google Slides |
 
 How it flows: `/event-brief` → Head approves → `/prospect-list` → Head approves
-(unticks weak ones) → `/fact-sheet` → Head checks sources and approves → the team
-reaches out and logs each conversation with `/log-update`.
+(unticks weak ones) → `/fact-sheet` → Head checks sources and approves →
+`/general-pitch` → Head approves → the team reaches out and logs each conversation
+with `/log-update` → `/personalized-deck` → Head approves → **Make Google Slides** on
+the prospect → send it, and log it (`deck_sent`).
 
 ## Two ways to connect
 
@@ -67,7 +72,7 @@ new one. Connections last 90 days; lost a laptop? Revoke its connection there.
    `https://upnmxdgqdkvgzfwqaicb.supabase.co/functions/v1/sponsorship-api/mcp`
 3. Click **Connect**. The portal opens: sign in with Google and click **Allow**.
 4. Download the skills from the portal's **Connect Claude** page (event-brief,
-   prospect-list, fact-sheet, log-update) and upload each in **Settings →
+   prospect-list, fact-sheet, log-update, general-pitch, personalized-deck) and upload each in **Settings →
    Capabilities → Skills**. Then ask Claude things like "build a prospect list for
    Ramadan Packs 2027".
 
@@ -122,7 +127,8 @@ the Claude connector at `/mcp`, and the nightly Sheet copy). Database:
 `supabase/migrations/20261201000000_sponsorship.sql` (tables `sp_*`, row-level
 security on with no policies; only the function can read them), plus Phase 2's
 `20261202000000_sponsorship_limits.sql` (usage counters, conversation dates) and
-`20261202000100_sponsorship_app_connect.sql` (Claude app connections).
+`20261202000100_sponsorship_app_connect.sql` (Claude app connections), and Phase 3's
+`20261203000000_sponsorship_pitch_deck.sql` (general pitch, discussion details, decks).
 Google sign-in, sessions and the service-account login live in
 `supabase/functions/_shared/google-auth.ts`, shared with the `submit` function;
 `_shared/shared.test.ts` pins them to submit's original behaviour.
@@ -136,8 +142,29 @@ Claude Code `http://localhost/callback`. App connections are `sp_tokens` rows wi
 `kind = 'app'`; they show and revoke on the Connect Claude page like keys.
 
 **Limits** (`lib/limits.ts`): per person 30 saves a minute and 300 a day, 120 reads a
-minute, 5 new events a day; per IP 20 sign-ins and 30 connection requests a minute.
+minute, 5 new events a day; per IP 60 sign-ins and 30 connection requests a minute.
 Counters live in `sp_rate`; the nightly job prunes them.
+
+**Google Slides decks** (`lib/slides.ts`). "Make Google Slides" on a prospect makes
+its approved deck into a Slides file, as the service account, in a folder on a
+**Shared Drive** (a service account has no Drive storage of its own, so a folder in
+someone's My Drive fails). Setup, once:
+1. In the Google Cloud project of the service account, enable the **Google Slides
+   API** (and the Google Drive API, if it isn't on yet).
+2. Make a Shared Drive (or use the club's), add a folder for decks, and add the
+   service account's email as **Content manager**. The Head and the team get access
+   through the Shared Drive.
+3. `supabase secrets set SPONSORSHIP_DECK_FOLDER_ID=<the folder's id, from its URL>`
+
+**How decks look.** Every deck is drawn in the Resala AUC brand (`The brand System/`):
+deep blue `#27328a` titles, orange `#ff9933` accents, Fredoka One / Roboto Slab /
+Noto Sans, and the round logo on every slide (served from
+`/sponsorship/resala-logo.png` on the site). If someone shares an event's flyer or
+design with `/event-brief` or `/personalized-deck`, Claude reads its colors into a
+`theme`; the deck then blends the two: the event's colors lead the cover, side bars
+and highlights, while Resala's blue titles, fonts and logo stay. Text colors are
+picked for contrast, so any palette stays readable. A deck's own theme wins over
+the brief's.
 
 **First deploy** (once):
 1. `supabase db push` (applies the migration).

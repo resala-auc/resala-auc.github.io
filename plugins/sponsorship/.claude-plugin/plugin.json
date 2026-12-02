@@ -1,8 +1,10 @@
 {
   "name": "sponsorship",
-  "version": "0.3.0",
-  "description": "Resala AUC sponsorship agent: event briefs, sponsor prospect lists, sourced fact sheets and conversation logs, saved to the team's portal for a Head to approve.",
-  "author": { "name": "Resala AUC" },
+  "version": "0.4.0",
+  "description": "Resala AUC sponsorship agent: event briefs, sponsor prospect lists, sourced fact sheets, the event pitch, conversation logs and personalized decks, saved to the team's portal for a Head to approve.",
+  "author": {
+    "name": "Resala AUC"
+  },
   "userConfig": {
     "connection_token": {
       "type": "string",

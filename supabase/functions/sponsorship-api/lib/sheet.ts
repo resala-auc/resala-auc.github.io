@@ -16,11 +16,11 @@ export function buildMirror(events: Row[], prospects: Row[], companies: Row[], n
   return {
     Pipeline: [
       [stamp],
-      ["Event", "Company", "Domain", "Sector", "Fit (1-5)", "Type", "Stage", "Suggested stage", "Owner", "Last contact", "Next step", "Next step date", "Why they fit", "Angle"],
+      ["Event", "Company", "Domain", "Sector", "Fit (1-5)", "Type", "Stage", "Suggested stage", "Owner", "Last contact", "Next step", "Next step date", "Why they fit", "Angle", "Deck"],
       ...prospects.map((p) => [
         p.event_title, p.company, p.domain, p.sector, String(p.fit_score ?? ""), p.sponsor_type, p.stage,
         p.proposed_stage ?? "", p.owner_email ?? "", day(p.last_contact), p.next_step ?? "", day(p.next_step_date),
-        p.why_fit, p.angle,
+        p.why_fit, p.angle, p.deck_url ?? "",
       ]),
     ],
     Library: [
@@ -47,7 +47,7 @@ export async function loadMirror(sql: Sql): Promise<Tabs> {
     from sp_events e where not e.archived order by e.created_at desc`;
   const prospects = await sql`
     select e.title as event_title, c.name as company, c.domain, c.sector, p.fit_score, p.sponsor_type, p.stage,
-           p.proposed_stage, p.owner_email, p.last_contact, p.why_fit, p.angle, u.next_step, u.next_step_date
+           p.proposed_stage, p.owner_email, p.last_contact, p.why_fit, p.angle, p.deck_url, u.next_step, u.next_step_date
     from sp_prospects p
     join sp_events e on e.id = p.event_id and not e.archived
     join sp_companies c on c.id = p.company_id

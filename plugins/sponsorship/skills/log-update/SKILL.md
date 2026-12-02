@@ -1,6 +1,6 @@
 ---
 name: log-update
-description: Log what happened in a call, meeting, email thread or WhatsApp chat with a sponsor prospect, with the next step, to the Resala AUC sponsorship pipeline. Use when the user talked to a sponsor, pastes a conversation with a company, or wants to record a sponsor update or follow-up.
+description: Log what happened in a call, meeting, email thread or WhatsApp chat with a sponsor prospect (the summary, what the sponsor cares about, their objections and asks, and the next step) to the Resala AUC sponsorship pipeline. Use when the user talked to a sponsor, had a sponsor meeting or discussion, pastes a conversation with a company, or wants to record a sponsor update or follow-up.
 ---
 
 # Log an update
@@ -41,7 +41,27 @@ set `happened_on` to the day it happened; ask if you can't tell.
 - If the user wants contact details saved, tell them to add them on the prospect in
   the portal, where only the team sees them.
 
-## Step 3: Suggest a stage (optional)
+## Step 3: The discussion (when the company engaged)
+
+When the company actually discussed sponsoring (a meeting, a real call, a long email
+or chat, not just "message sent"), also fill `discussion`. These notes are what
+`/personalized-deck` writes the company's deck from, so capture them as the company
+put them:
+
+- `sponsor_priorities`: what they said they care about (their goals, audience, CSR
+  themes, timing). In their words, not ours.
+- `objections`: each doubt they raised, with what we answered (if anything) and
+  whether it was settled (`resolved`).
+- `asks`: what they asked of us (logo placement, a report after, employee volunteering).
+- `budget_signal`: anything about amounts or budget timing.
+- `decision_process`: who decides and how, **by role** (e.g. "the CSR committee,
+  monthly").
+
+Only what was actually said. If the user's notes don't cover one of these, leave it
+out; ask only if the conversation clearly touched it and the notes are unclear.
+For a plain update ("sent the email, no reply yet"), skip `discussion`.
+
+## Step 4: Suggest a stage (optional)
 
 If the conversation moved things forward, suggest a `proposed_stage`:
 `contacted` (first message sent / first call), `in_discussion` (they're engaging),
@@ -50,9 +70,10 @@ It's only a suggestion: the prospect's owner or a Head accepts it in the portal.
 Check the prospect's current `stage` in `get_event` and don't suggest going backwards
 unless the user says so.
 
-## Step 4: Save and report
+## Step 5: Save and report
 
-Show the user the summary, next step and suggested stage; fix anything they correct.
+Show the user the summary, discussion notes, next step and suggested stage; fix
+anything they correct.
 Then call `save_update`. If the user already said to save without checking ("just log
 it"), save straight away and show what you saved.
 

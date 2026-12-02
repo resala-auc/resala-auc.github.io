@@ -22,6 +22,20 @@ const DatedClaim = Claim.extend({
   date: z.string().trim().max(20).optional().describe("When it happened, as precise as the source allows (e.g. 2026-03 or 2024)."),
 });
 
+const Hex = z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use a 6-digit hex color, e.g. "#f2b134".');
+
+/**
+ * An event's own design, read from its flyer or poster. Decks blend it with
+ * Resala's brand: these colors lead, Resala's blue, fonts and logo stay.
+ */
+export const EventTheme = z.object({
+  name: z.string().trim().max(80).optional().describe('A short name for the look, e.g. "Ramadan lanterns: night blue and gold".'),
+  primary: Hex.describe("The event design's main color (its background or dominant color)."),
+  secondary: Hex.optional().describe("A second color from the design, if it has one."),
+  accent: Hex.optional().describe("The highlight color (buttons, small details), if it has one."),
+  source: text(300).describe('What the colors were taken from, e.g. "Ramadan Packs 2027 Instagram flyer".'),
+});
+
 export const EventBrief = z.object({
   title: text(120),
   one_liner: text(300).describe("What the event is, in one sentence."),
@@ -43,6 +57,7 @@ export const EventBrief = z.object({
   })).max(8),
   ideal_sponsor_profile: z.object({ sectors: z.array(text(80)).max(15), why: text(800) }),
   assumptions: z.array(text(600)).max(15).describe("Anything you assumed because the organizer didn't say."),
+  theme: EventTheme.optional().describe("Only if the user shared the event's flyer or design: its colors, for the decks."),
 });
 
 export const ProspectList = z.object({
@@ -78,12 +93,79 @@ export const ProspectAngle = z.object({
   source_urls: z.array(SourceUrl).max(10),
 });
 
+/**
+ * A point about Resala or the event that backs the pitch. It comes from the
+ * approved brief, from the organizer (said in the chat), or from a web page.
+ */
+const ProofPoint = z.object({
+  text: text(500).describe("The point, e.g. 'Last Ramadan we delivered 6,500 packs'."),
+  source: z.string().trim().max(2000).refine(
+    (s) => s === "event brief" || s === "organizer" || isHttpUrl(s),
+    'Use "event brief", "organizer" (the person told you), or an http(s) link to the page that says it.',
+  ).describe('"event brief", "organizer", or the link to the page that says it.'),
+});
+
+export const GeneralPitch = z.object({
+  headline: text(150).describe("One line a sponsor remembers."),
+  summary: text(1200).describe("The pitch in one paragraph: the event, who it helps, why sponsoring it matters."),
+  the_need: text(1000).describe("Who the event helps and why it is needed, in plain words."),
+  what_sponsors_get: z.array(text(250)).min(1).max(10).describe("What a sponsor gets, from the brief's tiers and reach."),
+  proof_points: z.array(ProofPoint).max(8),
+  call_to_action: text(400).describe("What we ask the company to do next."),
+  outreach_email: z.object({
+    subject: text(150),
+    body: text(3000).describe("A first-contact email. Mark the parts to fill per company in [square brackets], e.g. [their CSR focus]. No names or contact details."),
+  }),
+});
+
+export const PersonalizedDeck = z.object({
+  company: text(120),
+  title: text(150).describe("The cover line, written for this company."),
+  why_you: text(1200).describe("Why this company and this event belong together, in their terms (2-4 sentences)."),
+  their_priorities: z.array(z.object({
+    priority: text(300).describe("What the company cares about, as they said it or as their fact sheet shows."),
+    how_we_meet_it: text(500).describe("How this event serves that priority."),
+  })).min(1).max(6),
+  concerns_answered: z.array(z.object({
+    concern: text(300).describe("An objection they raised in a discussion."),
+    answer: text(600),
+  })).max(5),
+  package: z.object({
+    name: text(80).describe("The tier offered, from the brief, or a custom name."),
+    amount_egp: z.number().nonnegative().optional(),
+    in_kind: z.array(text(200)).max(10).describe("Goods or services they could give instead of, or as well as, money."),
+    benefits: z.array(text(250)).min(1).max(12).describe("What they get, adjusted to what they asked for."),
+  }),
+  proof_points: z.array(ProofPoint).max(6),
+  next_step: text(400).describe("The concrete next step proposed to them."),
+  source_urls: z.array(SourceUrl).max(10).describe("Pages behind the claims about the company."),
+  theme: EventTheme.optional().describe("Only if the user shared a flyer or design for this deck and the brief has no theme, or a different one is wanted: its colors. Otherwise leave out (the brief's theme, or Resala's own look, is used)."),
+});
+
+/** What a sponsor said in a real discussion. All optional: a plain update has none of it. */
+export const DiscussionDetails = z.object({
+  sponsor_priorities: z.array(text(300)).max(8).optional()
+    .describe("What they said they care about (their goals, audience, CSR themes), in their words."),
+  objections: z.array(z.object({
+    concern: text(300),
+    our_answer: z.string().trim().max(600).optional().describe("What we answered, if anything."),
+    resolved: z.boolean().default(false),
+  })).max(8).optional().describe("Doubts or objections they raised."),
+  asks: z.array(text(300)).max(8).optional()
+    .describe("What they asked of us (e.g. logo on the bags, a report after the event, employee volunteering)."),
+  budget_signal: z.string().trim().max(300).optional()
+    .describe("Anything they said about amounts or budget timing, e.g. 'budget for Q1 is set in December'."),
+  decision_process: z.string().trim().max(300).optional()
+    .describe("Who decides and how, by role (never names), e.g. 'CSR committee meets monthly'."),
+});
+
 export const Update = z.object({
   summary: text(2000).describe("A summary of the conversation. Do not paste raw chats or contact details."),
   next_step: z.string().trim().max(500).default(""),
   next_step_date: IsoDate.optional(),
   happened_on: IsoDate.optional().describe("The date the call, meeting or chat happened (YYYY-MM-DD). Leave out if it was today."),
   proposed_stage: Stage.optional().describe("Suggest a new pipeline stage; the owner or a head accepts it."),
+  discussion: DiscussionDetails.optional().describe("For a real discussion (a meeting or a call where they engaged): their priorities, objections and asks."),
 });
 
 export const DRAFT_SCHEMAS = {
@@ -91,6 +173,8 @@ export const DRAFT_SCHEMAS = {
   prospect_list: ProspectList,
   fact_sheet: FactSheet,
   prospect_angle: ProspectAngle,
+  general_pitch: GeneralPitch,
+  personalized_deck: PersonalizedDeck,
 } as const;
 export type DraftKind = keyof typeof DRAFT_SCHEMAS;
 
@@ -112,7 +196,7 @@ export function checkDraft(kind: DraftKind, payload: unknown): { ok: true; value
   }
   // Source links are full of digits (article ids), so they skip the phone
   // check, but an email or a WhatsApp chat link in one is still a contact.
-  const URL_FIELDS = /"(?:source_url|source_urls|angle_source_urls)":(?:"[^"]*"|\[[^\]]*\])/g;
+  const URL_FIELDS = /"(?:source_url|source_urls|angle_source_urls|source)":(?:"[^"]*"|\[[^\]]*\])/g;
   const urls = (json.match(URL_FIELDS) ?? []).join(" ");
   const contacts = [
     ...findContacts(json.replace(URL_FIELDS, "")),

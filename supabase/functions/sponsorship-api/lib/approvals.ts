@@ -138,6 +138,21 @@ export async function approveDraft(
       if (company?.archived) throw archivedError(company.domain);
       await setAngle(tx, draft.event_id, draft.company_id, payload.angle);
       message = "Approved the angle.";
+    } else if (kind === "general_pitch") {
+      await tx`update sp_events set pitch = ${tx.json(payload)} where id = ${draft.event_id}`;
+      message = "Approved the general pitch.";
+    } else if (kind === "personalized_deck") {
+      const [prospect] = await tx`
+        select p.id, c.domain, c.archived from sp_prospects p join sp_companies c on c.id = p.company_id
+        where p.event_id = ${draft.event_id} and p.company_id = ${draft.company_id}`;
+      if (!prospect) throw new InputError("This company is no longer a prospect for the event. Reject the deck.");
+      if (prospect.archived) throw archivedError(prospect.domain);
+      // A new approved version clears the old Slides link, so the file is made again from it.
+      await tx`
+        update sp_prospects set deck = ${tx.json(payload)}, deck_draft_id = ${draft.id},
+          deck_url = null, deck_made_at = null, deck_started_at = null, updated_at = now()
+        where id = ${prospect.id}`;
+      message = `Approved the deck for ${prospect.domain}. Open the prospect in the pipeline to make the Google Slides.`;
     }
 
     await tx`

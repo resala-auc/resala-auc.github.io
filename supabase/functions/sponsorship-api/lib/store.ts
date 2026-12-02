@@ -4,7 +4,7 @@ import { type Caller, requireRole } from "./auth.ts";
 import type { Row, Sql, Tx } from "./db.ts";
 import { NEW_EVENTS_PER_DAY } from "./limits.ts";
 import { checkDraft, type DraftKind, Update } from "./schemas.ts";
-import { InputError, normalizeDomain, slugify, stripContacts } from "./text.ts";
+import { InputError, normalizeDomain, slugify, stripContacts, stripContactsDeep } from "./text.ts";
 
 /* ---------- Reads ---------- */
 
@@ -43,7 +43,36 @@ export async function getEvent(sql: Sql, slug: string): Promise<Row> {
     order by p.fit_score desc nulls last, c.name`;
   return {
     slug: event.slug, title: event.title, event_date: event.event_date, status: event.status,
-    brief: event.brief, prospects,
+    brief: event.brief, pitch: event.pitch, prospects,
+  };
+}
+
+/**
+ * Everything Claude needs to write a personalized deck for one prospect: the
+ * event's brief and pitch, the prospect, its current fact sheet, every logged
+ * update with its discussion details, and the deck approved so far. Never
+ * contact details or notes.
+ */
+export async function getProspect(sql: Sql, slug: string, domain: string): Promise<Row> {
+  const event = await eventBySlug(sql, slug);
+  const key = normalizeDomain(domain);
+  const [prospect] = await sql`
+    select p.id, c.name as company, c.domain, c.sector, c.previously_sponsored, p.fit_score, p.why_fit,
+           p.sponsor_type, p.angle, p.stage, p.proposed_stage, p.owner_email, p.last_contact,
+           p.deck, p.deck_url is not null as deck_made
+    from sp_prospects p join sp_companies c on c.id = p.company_id
+    where p.event_id = ${event.id} and c.domain = ${key}`;
+  if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
+  const updates = await sql`
+    select summary, next_step, next_step_date::text, proposed_stage, details, happened_on::text, author_email
+    from sp_updates where prospect_id = ${prospect.id}
+    order by happened_on desc, created_at desc limit 30`;
+  const { id: _id, ...rest } = prospect;
+  return {
+    event: { slug: event.slug, title: event.title, event_date: event.event_date, brief: event.brief, pitch: event.pitch },
+    prospect: rest,
+    fact_sheet: await getFactSheet(sql, key),
+    updates,
   };
 }
 
@@ -193,6 +222,35 @@ export async function saveFactSheet(sql: Sql, caller: Caller, slug: string, shee
   });
 }
 
+/** The event's general pitch. Needs the approved brief, since the pitch is built on it. */
+export async function saveGeneralPitch(sql: Sql, caller: Caller, slug: string, pitch: unknown): Promise<Saved> {
+  requireRole(caller, "member", "save drafts");
+  const value = valid("general_pitch", pitch);
+  return await sql.begin(async (tx: Tx) => {
+    const event = await eventBySlug(tx, slug);
+    if (!event.brief) throw new InputError(`"${event.slug}" has no approved brief yet. The pitch is built on the brief: get it approved first.`);
+    const id = await insertDraft(tx, caller, "general_pitch", event.id, null, value);
+    return { draft_id: id, status: "awaiting_approval", message: `Saved the general pitch for "${event.slug}". ${PENDING}` };
+  });
+}
+
+/** A deck written for one approved prospect. After approval, the portal makes it into Google Slides. */
+export async function savePersonalizedDeck(sql: Sql, caller: Caller, slug: string, domain: string, deck: unknown): Promise<Saved> {
+  requireRole(caller, "member", "save drafts");
+  const value = valid("personalized_deck", deck);
+  const key = normalizeDomain(domain);
+  return await sql.begin(async (tx: Tx) => {
+    const event = await eventBySlug(tx, slug);
+    if (!event.brief) throw new InputError(`"${event.slug}" has no approved brief yet. Get it approved first.`);
+    const [prospect] = await tx`
+      select p.company_id from sp_prospects p join sp_companies c on c.id = p.company_id
+      where p.event_id = ${event.id} and c.domain = ${key}`;
+    if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
+    const id = await insertDraft(tx, caller, "personalized_deck", event.id, prospect.company_id, value);
+    return { draft_id: id, status: "awaiting_approval", message: `Saved the deck for ${key}. ${PENDING} Then the owner or a Head makes it into Google Slides from the pipeline.` };
+  });
+}
+
 export async function saveProspectAngle(sql: Sql, caller: Caller, slug: string, domain: string, angle: unknown): Promise<Saved> {
   requireRole(caller, "member", "save drafts");
   const value = valid("prospect_angle", angle);
@@ -219,7 +277,10 @@ export async function saveUpdate(
   }
   const summary = stripContacts(parsed.data.summary);
   const nextStep = stripContacts(parsed.data.next_step);
-  const removed = summary !== parsed.data.summary || nextStep !== parsed.data.next_step;
+  const details = parsed.data.discussion ?? {};
+  const cleanDetails = stripContactsDeep(details);
+  const removed = summary !== parsed.data.summary || nextStep !== parsed.data.next_step ||
+    JSON.stringify(cleanDetails) !== JSON.stringify(details);
   const key = normalizeDomain(domain);
   const happened = parsed.data.happened_on ?? null;
   return await sql.begin(async (tx: Tx) => {
@@ -231,9 +292,9 @@ export async function saveUpdate(
       where p.event_id = ${event.id} and c.domain = ${key}`;
     if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
     await tx`
-      insert into sp_updates (prospect_id, author_email, summary, next_step, next_step_date, proposed_stage, happened_on)
+      insert into sp_updates (prospect_id, author_email, summary, next_step, next_step_date, proposed_stage, happened_on, details)
       values (${prospect.id}, ${caller.email}, ${summary}, ${nextStep}, ${parsed.data.next_step_date ?? null},
-              ${parsed.data.proposed_stage ?? null}, ${happened ?? today})`;
+              ${parsed.data.proposed_stage ?? null}, ${happened ?? today}, ${tx.json(cleanDetails)})`;
     // An older conversation logged late never moves "last contact" backwards.
     await tx`
       update sp_prospects

@@ -49,6 +49,23 @@ Suggest the sectors most likely to sponsor this event and why, in 2-3 sentences,
 from what the event offers a sponsor (audience, timing such as Ramadan, visibility,
 in-kind needs). This steers `/prospect-list`.
 
+## Step 3b: The event's design (optional)
+
+Decks for sponsors always use Resala's brand. If the event has its own look, they
+blend it in. If the user shares the event's **flyer, poster or any design** (an image
+or PDF), read its colors and save them as `theme`:
+
+- `primary`: the dominant color (usually the background), as hex, e.g. `#1b2a4e`
+- `secondary` and `accent`: a second main color and the highlight color, if there
+  are clear ones
+- `name`: a few words on the look ("Ramadan lanterns: night blue and gold")
+- `source`: what you read it from ("Ramadan Packs 2027 Instagram flyer")
+
+Read the colors from the design itself; don't guess from the event's topic. No
+design shared: leave `theme` out (decks use Resala's own look). Don't ask for a
+flyer if the user didn't mention one; just say in Step 5 that they can share one
+later.
+
 ## Step 4: Save
 
 Show the user the brief in a short readable form and ask if anything is wrong. Then
@@ -60,4 +77,5 @@ format. If it returns an error, fix what it says and save again.
 
 Tell the user the event's short name, that the brief is waiting for a Head to
 approve it in the portal (Approvals), and that `/prospect-list` comes next once it
-is approved.
+is approved. If no design was shared, add that they can share the event's flyer
+any time (re-run `/event-brief` with it) so the sponsor decks pick up its colors.

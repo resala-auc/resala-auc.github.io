@@ -5,14 +5,14 @@ import type { Caller } from "./auth.ts";
 import { AuthError } from "./auth.ts";
 import { db } from "./db.ts";
 import { createMcpHandler, McpServer, z } from "./deps.ts";
-import { EventBrief, FactSheet, ProspectAngle, ProspectList, Update } from "./schemas.ts";
+import { EventBrief, FactSheet, GeneralPitch, PersonalizedDeck, ProspectAngle, ProspectList, Update } from "./schemas.ts";
 import * as store from "./store.ts";
 import { hit } from "./limits.ts";
 import { InputError } from "./text.ts";
 
 const EventSlug = z.string().trim().min(1).max(60).describe('The event\'s short name from list_events, e.g. "ramadan-packs-2027".');
 const Domain = z.string().trim().min(1).max(120).describe('The company\'s library key, e.g. "banquemisr.com" or "nestle.com-egypt".');
-const Kind = z.enum(["event_brief", "prospect_list", "fact_sheet", "prospect_angle"]);
+const Kind = z.enum(["event_brief", "prospect_list", "fact_sheet", "prospect_angle", "general_pitch", "personalized_deck"]);
 
 type Result = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
@@ -65,7 +65,7 @@ export function buildServer(caller: Caller): McpServer {
 
   server.registerTool("get_event", {
     title: "Get an event",
-    description: "An event's approved brief and its approved prospects: fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
+    description: "An event's approved brief, approved general pitch, and its approved prospects: fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
     inputSchema: z.object({ event_slug: EventSlug }),
     annotations: READ,
   }, ({ event_slug }) => read(() => store.getEvent(sql, event_slug)));
@@ -86,10 +86,17 @@ export function buildServer(caller: Caller): McpServer {
 
   server.registerTool("get_latest_draft", {
     title: "Get the latest draft",
-    description: "The most recent draft of a kind for an event (and company, for fact sheets and angles), with its status. If it was rejected, reject_reason says what the Head wants changed; fix that and save again.",
+    description: "The most recent draft of a kind for an event (and company, for fact sheets, angles and decks), with its status. If it was rejected, reject_reason says what the Head wants changed; fix that and save again.",
     inputSchema: z.object({ kind: Kind, event_slug: EventSlug, domain: Domain.optional() }),
     annotations: READ,
   }, ({ kind, event_slug, domain }) => read(() => store.getLatestDraft(sql, kind, event_slug, domain)));
+
+  server.registerTool("get_prospect", {
+    title: "Get a prospect",
+    description: "Everything about one approved prospect for writing its deck: the event's brief and pitch, why it fits, the angle, the current library fact sheet, every logged update with the sponsor's priorities and objections, and the deck approved so far. Contact details are never included.",
+    inputSchema: z.object({ event_slug: EventSlug, domain: Domain }),
+    annotations: READ,
+  }, ({ event_slug, domain }) => read(() => store.getProspect(sql, event_slug, domain)));
 
   server.registerTool("save_event_brief", {
     title: "Save an event brief",
@@ -119,9 +126,23 @@ export function buildServer(caller: Caller): McpServer {
     annotations: SAVE,
   }, ({ event_slug, domain, angle }) => save(() => store.saveProspectAngle(sql, caller, event_slug, domain, angle)));
 
+  server.registerTool("save_general_pitch", {
+    title: "Save the general pitch",
+    description: "Save the event's general pitch (the story every sponsor hears, plus a first-contact email) as a draft for a Head to approve. Needs the approved brief. Saving again replaces the earlier pending pitch.",
+    inputSchema: z.object({ event_slug: EventSlug, pitch: GeneralPitch }),
+    annotations: SAVE,
+  }, ({ event_slug, pitch }) => save(() => store.saveGeneralPitch(sql, caller, event_slug, pitch)));
+
+  server.registerTool("save_personalized_deck", {
+    title: "Save a personalized deck",
+    description: "Save the deck content written for one approved prospect, as a draft for a Head to approve. After approval, the owner or a Head makes it into Google Slides from the portal. Saving again replaces the earlier pending deck.",
+    inputSchema: z.object({ event_slug: EventSlug, domain: Domain, deck: PersonalizedDeck }),
+    annotations: SAVE,
+  }, ({ event_slug, domain, deck }) => save(() => store.savePersonalizedDeck(sql, caller, event_slug, domain, deck)));
+
   server.registerTool("save_update", {
     title: "Log a conversation update",
-    description: "Log a summary of a call, meeting or chat with an approved prospect, the next step, and optionally a suggested stage. Saved straight away; emails and phone numbers are removed automatically.",
+    description: "Log a summary of a call, meeting or chat with an approved prospect, the next step, optionally a suggested stage, and for a real discussion the sponsor's priorities, objections and asks. Saved straight away; emails and phone numbers are removed automatically.",
     inputSchema: z.object({ event_slug: EventSlug, domain: Domain, update: Update }),
     annotations: SAVE,
   }, ({ event_slug, domain, update }) => save(() => store.saveUpdate(sql, caller, event_slug, domain, update)));

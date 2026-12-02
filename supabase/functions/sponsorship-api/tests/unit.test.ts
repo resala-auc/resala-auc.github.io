@@ -88,3 +88,118 @@ Deno.test("connector tokens", async () => {
   assertEquals((await hashToken(t)).length, 64);
   assert(newConnectorToken() !== t);
 });
+
+/* ---------- Phase 3: pitch, deck, discussion ---------- */
+import { contrast, deckSlides, palette, RESALA, slideRequests, themeFor } from "../lib/slides.ts";
+import { stripContactsDeep } from "../lib/text.ts";
+
+const pitch = {
+  headline: "8,000 Ramadan packs", summary: "We pack and deliver food.", the_need: "Families in need.",
+  what_sponsors_get: ["Logo on every pack"], call_to_action: "A 20-minute call",
+  proof_points: [{ text: "6,500 packs last year", source: "organizer" }, { text: "Covered in the news", source: "https://example.com/news" }],
+  outreach_email: { subject: "Ramadan with [Company]", body: "Dear [contact's name], ..." },
+};
+const deck = {
+  company: "Banque Misr", title: "Feeding 8,000 families with Banque Misr", why_you: "You fund Ramadan giving.",
+  their_priorities: [{ priority: "Visible community impact", how_we_meet_it: "Branded packs" }],
+  concerns_answered: [{ concern: "Will we get a report?", answer: "Yes, within two weeks" }],
+  package: { name: "Gold", amount_egp: 250000, in_kind: [], benefits: ["Logo on packs"] },
+  proof_points: [{ text: "6,500 packs last year", source: "event brief" }], next_step: "Meet on 10 Jan",
+  source_urls: ["https://banquemisr.com/csr"],
+};
+
+Deno.test("general pitch: proof sources are the brief, the organizer or a link", () => {
+  assert(checkDraft("general_pitch", pitch).ok);
+  const bad = checkDraft("general_pitch", { ...pitch, proof_points: [{ text: "x", source: "my memory" }] });
+  assert(!bad.ok && bad.error.includes("proof_points"), JSON.stringify(bad));
+  assert(!checkDraft("general_pitch", { ...pitch, proof_points: [{ text: "x", source: "javascript:alert(1)" }] }).ok);
+});
+
+Deno.test("deck: contacts rejected anywhere, including the email body and proof", () => {
+  assert(checkDraft("personalized_deck", deck).ok);
+  assert(!checkDraft("personalized_deck", { ...deck, next_step: "Call their CSR lead on 0101 234 5678" }).ok);
+  assert(!checkDraft("general_pitch", { ...pitch, outreach_email: { subject: "x", body: "Reply to a.b@resala.org" } }).ok);
+  assert(!checkDraft("general_pitch", { ...pitch, proof_points: [{ text: "x", source: "https://wa.me/201012345678" }] }).ok);
+});
+
+Deno.test("stripContactsDeep cleans nested discussion notes", () => {
+  const out = stripContactsDeep({ asks: ["Send to x@y.com"], objections: [{ concern: "Call 01012345678", resolved: true }], n: 3 });
+  assertEquals(out.asks[0], "Send to [email removed]");
+  assertEquals(out.objections[0].concern, "Call [phone removed]");
+  assertEquals(out.objections[0].resolved, true);
+  assertEquals(out.n, 3);
+});
+
+Deno.test("deck slides: order and optional slides", () => {
+  const event = { title: "Ramadan Packs 2027", brief: { one_liner: "8,000 packs", audience: { size: "8,000 families", who: "Families" }, reach_channels: ["Instagram 40k"], date: "2027-02" } };
+  const slides = deckSlides(deck, event);
+  assertEquals(slides.map((s) => s.title), [
+    deck.title, "Why Banque Misr", "What matters to you", "Ramadan Packs 2027", "The partnership: Gold",
+    "What we've done", "Your questions, answered", "Next step",
+  ]);
+  assertEquals(slides[0].layout, "cover");
+  assertEquals(slides.at(-1)?.layout, "closing");
+  const offer = slides.find((s) => s.title.startsWith("The partnership"));
+  assert(offer?.layout === "bullets" && offer.bullets[0] === "Contribution: EGP 250,000");
+  const lean = deckSlides({ ...deck, concerns_answered: [], proof_points: [] }, { title: "E", brief: null });
+  assertEquals(lean.map((s) => s.title), [deck.title, "Why Banque Misr", "What matters to you", "The partnership: Gold", "Next step"]);
+});
+
+Deno.test("deck palette: Resala by default; an event design blends in and stays readable", () => {
+  const plain = palette(null);
+  assertEquals(plain.cover, RESALA.deepBlue);
+  assertEquals(plain.onCover, RESALA.white);
+  assertEquals(plain.title, RESALA.deepBlue);
+  assertEquals(plain.accent, RESALA.orange);
+
+  // A dark event design: its color leads the cover and bars; titles stay Resala blue.
+  const night = palette({ primary: "#0E1A3B", accent: "#F2B134", source: "flyer" });
+  assertEquals(night.cover, "#0e1a3b");
+  assertEquals(night.onCover, RESALA.white);
+  assertEquals(night.coverAccent, "#F2B134");
+  assertEquals(night.bar, "#0E1A3B");
+  assertEquals(night.title, RESALA.deepBlue);
+  assertEquals(night.band, RESALA.deepBlue);
+
+  // A pale event design: text turns dark, and a too-pale bar on white falls back.
+  const pale = palette({ primary: "#FFF6D5", secondary: "#FCEFC0", source: "flyer" });
+  assertEquals(pale.onCover, RESALA.deepBlue);
+  assertEquals(pale.bar, RESALA.deepBlue);
+  // Every text color is readable on its background.
+  for (const p of [plain, night, pale, palette({ primary: "#ff9933", source: "x" })]) {
+    assert(contrast(p.onCover, p.cover) >= 3, JSON.stringify(p));
+    assert(contrast(p.title, RESALA.white) >= 4.5);
+    assert(contrast(p.body, RESALA.white) >= 4.5);
+  }
+  // A bad color is ignored, not sent to Google.
+  assertEquals(palette({ primary: "red", source: "x" }).cover, RESALA.deepBlue);
+  // The deck's own design wins over the brief's.
+  assertEquals(themeFor({ theme: { primary: "#111111" } }, { brief: { theme: { primary: "#222222" } } })?.primary, "#111111");
+  assertEquals(themeFor({}, { brief: { theme: { primary: "#222222" } } })?.primary, "#222222");
+  assertEquals(themeFor({}, { brief: null }), null);
+});
+
+Deno.test("deck drawing: Resala fonts and logo, unique ids, no empty text", () => {
+  const slides = deckSlides(deck, { title: "Ramadan Packs 2027", brief: { one_liner: "8,000 packs" } });
+  const colors = palette({ primary: "#0E1A3B", accent: "#F2B134", source: "flyer" });
+  const requests = slideRequests(slides, 0, "rsabc", colors, "Resala AUC × Banque Misr");
+  assertEquals(requests.filter((r) => r.createSlide).length, slides.length);
+  assert(requests.filter((r) => r.createSlide).every((r) => r.createSlide.slideLayoutReference.predefinedLayout === "BLANK"));
+  assertEquals(requests.filter((r) => r.createImage).length, slides.length); // the logo on every slide
+  const fonts = new Set(requests.filter((r) => r.updateTextStyle).map((r) => r.updateTextStyle.style.fontFamily));
+  assertEquals([...fonts].sort(), ["Fredoka One", "Noto Sans", "Roboto Slab"]);
+  const ids = requests.flatMap((r) => [r.createSlide?.objectId, r.createShape?.objectId, r.createImage?.objectId]).filter(Boolean);
+  assertEquals(new Set(ids).size, ids.length);
+  assert(ids.every((id) => /^[A-Za-z0-9_][A-Za-z0-9_:-]{4,49}$/.test(id)), ids.join());
+  assert(requests.every((r) => !r.insertText || r.insertText.text.length > 0));
+  // The cover is drawn on the event's color.
+  const cover = requests.find((r) => r.updatePageProperties)!.updatePageProperties.pageProperties.pageBackgroundFill.solidFill.color.rgbColor;
+  assertEquals(Math.round(cover.red * 255), 0x0e);
+});
+
+Deno.test("event theme: hex colors only", () => {
+  const theme = { primary: "#0E1A3B", accent: "#F2B134", source: "Ramadan flyer" };
+  assert(checkDraft("personalized_deck", { ...deck, theme }).ok);
+  assert(!checkDraft("personalized_deck", { ...deck, theme: { ...theme, primary: "navy" } }).ok);
+  assert(!checkDraft("personalized_deck", { ...deck, theme: { ...theme, primary: "#0E1A3B;background:url(x)" } }).ok);
+});

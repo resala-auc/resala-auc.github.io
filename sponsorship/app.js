@@ -19,10 +19,10 @@ const SESSION_KEY = "resala-sponsorship-session";
 try { localStorage.removeItem(SESSION_KEY); } catch {} // left over from the first version
 const STAGES = ["approved", "contacted", "in_discussion", "deck_sent", "won", "lost"];
 const STAGE_LABEL = { approved: "Approved", contacted: "Contacted", in_discussion: "In discussion", deck_sent: "Deck sent", won: "Won", lost: "Lost" };
-const KIND_LABEL = { event_brief: "Event brief", prospect_list: "Prospect list", fact_sheet: "Fact sheet", prospect_angle: "Angle" };
+const KIND_LABEL = { event_brief: "Event brief", prospect_list: "Prospect list", fact_sheet: "Fact sheet", prospect_angle: "Angle", general_pitch: "General pitch", personalized_deck: "Deck" };
 const RANK = { viewer: 0, member: 1, head: 2, admin: 3 };
 // Skills offered as downloads for the Claude app (built into skills/*.zip).
-const SKILLS = ["event-brief", "prospect-list", "fact-sheet", "log-update"];
+const SKILLS = ["event-brief", "prospect-list", "fact-sheet", "log-update", "general-pitch", "personalized-deck"];
 
 /* ---------- Safe HTML: everything interpolated is escaped unless it is already Safe ---------- */
 class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -194,6 +194,57 @@ function claims(title, list) {
   return html`<p><strong>${title}</strong></p><ul class="claims">${list.map((c) => html`<li>${c.text}${c.date ? html` <span class="muted">(${c.date})</span>` : ""}<br>${link(c.source_url)}</li>`)}</ul>`;
 }
 
+// A proof point's source: a link, or "event brief" / "organizer" as text.
+const proof = (list) => list?.length ? html`<ul class="claims">${list.map((x) => html`<li>${x.text}<br>${safeUrl(x.source) ? link(x.source) : html`<span class="small muted">from the ${x.source}</span>`}</li>`)}</ul>` : "";
+
+// An event design's colors, read from its flyer. Hex is checked before it goes into a style.
+const swatch = (hex) => /^#[0-9a-f]{6}$/i.test(hex ?? "") ? html`<span class="swatch" style="background:${hex}" title="${hex}"></span>` : "";
+function themeLine(t, label = "Design") {
+  if (!t) return "";
+  return html`<p class="small"><strong>${label}</strong>: ${swatch(t.primary)}${swatch(t.secondary)}${swatch(t.accent)} ${t.name ?? ""}${t.source ? html` <span class="muted">(from ${t.source})</span>` : ""}<br><span class="muted">Decks blend these colors with Resala's brand.</span></p>`;
+}
+
+function pitchBody(p) {
+  return html`
+    <p><strong>${p.headline}</strong></p>
+    <p>${p.summary}</p>
+    <p><strong>The need</strong><br>${p.the_need}</p>
+    <p><strong>What sponsors get</strong></p><ul>${p.what_sponsors_get.map((t) => html`<li>${t}</li>`)}</ul>
+    ${p.proof_points?.length ? html`<p><strong>Proof</strong></p>${proof(p.proof_points)}` : ""}
+    <p><strong>We ask</strong>: ${p.call_to_action}</p>
+    <details><summary class="small">First-contact email</summary>
+      <p><strong>Subject:</strong> ${p.outreach_email.subject}</p>
+      <div class="update" style="white-space:pre-wrap">${p.outreach_email.body}</div>
+    </details>`;
+}
+
+function deckBody(p) {
+  const pkg = p.package;
+  return html`
+    <p><strong>${p.title}</strong></p>
+    <p><strong>Why ${p.company}</strong><br>${p.why_you}</p>
+    <p><strong>What matters to them</strong></p><ul>${p.their_priorities.map((x) => html`<li><strong>${x.priority}</strong>: ${x.how_we_meet_it}</li>`)}</ul>
+    <p><strong>Offer: ${pkg.name}</strong>${pkg.amount_egp ? ` (EGP ${Number(pkg.amount_egp).toLocaleString("en")})` : ""}${pkg.in_kind?.length ? html`<br><span class="small">In kind: ${pkg.in_kind.join(", ")}</span>` : ""}</p>
+    <ul>${pkg.benefits.map((t) => html`<li>${t}</li>`)}</ul>
+    ${p.proof_points?.length ? html`<p><strong>Proof</strong></p>${proof(p.proof_points)}` : ""}
+    ${p.concerns_answered?.length ? html`<p><strong>Their concerns, answered</strong></p><ul>${p.concerns_answered.map((x) => html`<li><strong>${x.concern}</strong>: ${x.answer}</li>`)}</ul>` : ""}
+    <p><strong>Next step</strong>: ${p.next_step}</p>
+    ${p.theme ? themeLine(p.theme, "Design for this deck") : ""}
+    ${(p.source_urls ?? []).length ? html`<p class="small">${p.source_urls.map((u, n) => html`${link(u, `source ${n + 1}`)} `)}</p>` : ""}`;
+}
+
+// What a sponsor said in a discussion (logged with /log-update).
+function discussion(dt) {
+  if (!dt || !Object.keys(dt).length) return "";
+  const list = (title, items) => items?.length ? html`<br><strong>${title}:</strong> ${items.join("; ")}` : "";
+  return html`<span class="small">
+    ${list("They care about", dt.sponsor_priorities)}
+    ${dt.objections?.length ? html`<br><strong>Concerns:</strong> ${dt.objections.map((o) => `${o.concern}${o.our_answer ? ` (we said: ${o.our_answer})` : ""}${o.resolved ? " ✓" : ""}`).join("; ")}` : ""}
+    ${list("They asked for", dt.asks)}
+    ${dt.budget_signal ? html`<br><strong>Budget:</strong> ${dt.budget_signal}` : ""}
+    ${dt.decision_process ? html`<br><strong>How they decide:</strong> ${dt.decision_process}` : ""}</span>`;
+}
+
 function draftBody(d) {
   return html`${d.kind !== "prospect_list" && d.archived_domains?.length
     ? html`<p class="notice">${d.archived_domains[0]} is archived in the library. Restore it there first, or reject this.</p>` : ""}${draftDetails(d)}`;
@@ -230,6 +281,10 @@ function draftDetails(d) {
       <p><strong>Angle for ${d.event_title}</strong><br>${p.angle_for_this_event}</p>
       ${(p.angle_source_urls ?? []).map((u) => html`${link(u)}<br>`)}`;
   }
+  if (d.kind === "general_pitch") return pitchBody(p);
+  if (d.kind === "personalized_deck") {
+    return html`<p class="small muted">Approving lets the owner or a Head make it into Google Slides from the pipeline.</p>${deckBody(p)}`;
+  }
   if (d.kind === "prospect_angle") {
     return html`<p><strong>Angle for ${d.event_title}</strong><br>${p.angle}</p>${(p.source_urls ?? []).map((u) => html`${link(u)}<br>`)}
       <p class="small muted">Uses the company's current library fact sheet. <a href="#company/${encodeURIComponent(d.domain)}">Open it</a>.</p>`;
@@ -247,7 +302,8 @@ function draftDetails(d) {
     ${p.reach_channels.length ? html`<p><strong>Reach</strong>: ${p.reach_channels.join(" · ")}</p>` : ""}
     ${p.tiers.length ? html`<p><strong>Tiers</strong></p><ul>${p.tiers.map((t) => html`<li><strong>${t.name}</strong>${t.amount_egp ? ` (EGP ${Number(t.amount_egp).toLocaleString("en")})` : ""}: ${t.benefits.join("; ")}</li>`)}</ul>` : ""}
     <p><strong>Ideal sponsors</strong>: ${p.ideal_sponsor_profile.sectors.join(", ")}. ${p.ideal_sponsor_profile.why}</p>
-    ${p.assumptions.length ? html`<p><strong>Claude assumed</strong></p><ul>${p.assumptions.map((t) => html`<li>${t}</li>`)}</ul>` : ""}`;
+    ${p.assumptions.length ? html`<p><strong>Claude assumed</strong></p><ul>${p.assumptions.map((t) => html`<li>${t}</li>`)}</ul>` : ""}
+    ${themeLine(p.theme, "Event design")}`;
 }
 
 function draftCard(d) {
@@ -324,7 +380,8 @@ async function viewEvent(slug) {
       <p class="section-head"><a href="#events">← Events</a></p>
       <h2>${event.title}</h2>
       <p class="muted">${event.slug} · ${event.status}${event.event_date ? ` · ${day(event.event_date)}` : ""} · ${prospects.length} prospects · ${won} won</p>
-      ${event.brief ? html`<details><summary>Approved brief</summary><p><strong>${event.brief.one_liner}</strong></p><p>${event.brief.what_happens}</p></details>` : html`<p class="notice">The brief isn't approved yet.</p>`}
+      ${event.brief ? html`<details><summary>Approved brief</summary><p><strong>${event.brief.one_liner}</strong></p><p>${event.brief.what_happens}</p>${themeLine(event.brief.theme, "Event design")}</details>` : html`<p class="notice">The brief isn't approved yet.</p>`}
+      ${event.pitch ? html`<details><summary>Approved general pitch</summary>${pitchBody(event.pitch)}</details>` : event.brief ? html`<p class="small muted">No general pitch yet. Run <code>/general-pitch</code> in Claude.</p>` : ""}
       ${can("head") ? html`
         <div class="grid-form" data-event="${event.slug}">
           <label>Status <select data-field="status">${["planning", "active", "done"].map((s) => html`<option ${s === event.status ? new Safe("selected") : ""}>${s}</option>`)}</select></label>
@@ -377,10 +434,25 @@ function prospectRow(p) {
             ${!p.owner_email && !can("head") ? html`<button type="button" class="btn btn-ghost" data-action="claim" data-id="${p.id}">I'll own this one</button>` : ""}
             <span data-msg></span>
           </div>` : ""}
-        <p><strong>Updates</strong> <span class="small muted">(log one with <code>/log-update</code> in Claude Code)</span></p>
-        ${p.updates.length ? p.updates.map((u) => html`<div class="update">${u.summary}${u.next_step ? html`<br><strong>Next:</strong> ${u.next_step}${u.next_step_date ? ` by ${day(u.next_step_date)}` : ""}` : ""}<br><span class="small muted">${u.author_email} · ${day(u.happened_on ?? u.created_at)}</span></div>`) : html`<p class="small muted">None yet.</p>`}
+        ${deckSection(p, stageEditable)}
+        <p><strong>Updates</strong> <span class="small muted">(log one with <code>/log-update</code> in Claude)</span></p>
+        ${p.updates.length ? p.updates.map((u) => html`<div class="update">${u.summary}${discussion(u.details)}${u.next_step ? html`<br><strong>Next:</strong> ${u.next_step}${u.next_step_date ? ` by ${day(u.next_step_date)}` : ""}` : ""}<br><span class="small muted">${u.author_email} · ${day(u.happened_on ?? u.created_at)}</span></div>`) : html`<p class="small muted">None yet.</p>`}
       </div>
     </details>`;
+}
+
+function deckSection(p, canMake) {
+  if (!p.deck) return html`<p><strong>Deck</strong>: <span class="small muted">none yet (write one with <code>/personalized-deck</code> in Claude)</span></p>`;
+  return html`
+    <div class="deck-box">
+      <p><strong>Deck</strong>: ${p.deck_url ? html`<a href="${safeUrl(p.deck_url)}" target="_blank" rel="noopener noreferrer">Open in Google Slides</a> <span class="small muted">made ${day(p.deck_made_at)}</span>` : html`<span class="small muted">approved, not made yet</span>`}</p>
+      <details class="small"><summary>What the deck says</summary>${deckBody(p.deck)}</details>
+      ${canMake ? html`<div class="row-actions">
+        ${p.deck_url
+          ? html`<button type="button" class="btn btn-ghost" data-action="deck-build" data-id="${p.id}" data-again="true">Make it again</button>`
+          : html`<button type="button" class="btn btn-navy" data-action="deck-build" data-id="${p.id}">Make Google Slides</button>`}
+        <span data-msg></span></div>` : ""}
+    </div>`;
 }
 
 async function saveProspect(id, row, extra = null) {
@@ -574,6 +646,13 @@ const handlers = {
   "copy-token": async () => {
     await navigator.clipboard.writeText(document.getElementById("token-value").textContent.trim());
     flash(document.getElementById("copy-msg"), true, "Copied. Paste it into /plugin configure sponsorship@resala-auc.");
+  },
+  "deck-build": async (el) => {
+    const msg = el.closest(".row-actions").querySelector("[data-msg]");
+    set(msg, "Making the deck… (up to a minute)");
+    const r = await call("deck_build", { id: el.dataset.id, again: el.dataset.again === "true" });
+    flash(msg, true, r.message);
+    setTimeout(render, 1200);
   },
   revoke: async (el) => { await call("token_revoke", { id: el.dataset.id }); render(); },
   "connect-allow": () => decideConnect(true),

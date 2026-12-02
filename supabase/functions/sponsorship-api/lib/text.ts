@@ -52,6 +52,16 @@ export function stripContacts(text: string): string {
   return text.replace(EMAIL, "[email removed]").replace(PHONE_RUN, (run) => isPhone(run) ? "[phone removed]" : run);
 }
 
+/** stripContacts on every string inside a JSON value (objects and arrays). */
+export function stripContactsDeep<T>(value: T): T {
+  if (typeof value === "string") return stripContacts(value) as T;
+  if (Array.isArray(value)) return value.map(stripContactsDeep) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, stripContactsDeep(v)])) as T;
+  }
+  return value;
+}
+
 export function isHttpUrl(value: string): boolean {
   try {
     const url = new URL(value);
