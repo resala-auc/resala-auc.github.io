@@ -39,6 +39,9 @@ await cp("board-continuity-dashboard", "dist/board-continuity-dashboard", { recu
 // Each committee's Directors write their event reports; the dashboard is the handover.
 await cp("event-reports", "dist/event-reports", { recursive: true });
 await cp("event-reports-dashboard", "dist/event-reports-dashboard", { recursive: true });
+// Each Board member's top three to work with; the dashboard is the Presidential Team's.
+await cp("team-match", "dist/team-match", { recursive: true });
+await cp("team-match-dashboard", "dist/team-match-dashboard", { recursive: true });
 await cp("sponsorship", "dist/sponsorship", { recursive: true });
 // The sponsorship skills as uploads for the Claude app (Settings -> Capabilities -> Skills).
 await zipSkills("plugins/sponsorship/skills", "dist/sponsorship/skills");

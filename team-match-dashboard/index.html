@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Team Match Dashboard | Resala AUC</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0c2c80">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../dashboard.css">
+<style>
+  .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .stat .v.small { font-size: 1.15rem; line-height: 1.25; }
+  .mutual-panel { margin-bottom: 16px; padding: 16px 18px; }
+  .mutual-panel h2 { margin: 0 0 4px; font-size: 1.05rem; font-weight: 900; color: var(--navy); }
+  .mutual-panel p { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+  .pairs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pair { border: 1px solid var(--line); background: var(--white); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 14px; font-weight: 700; color: var(--ink); cursor: pointer; }
+  .pair:hover { border-color: var(--navy); color: var(--navy); }
+  .pair small { color: var(--muted); font-weight: 600; margin-left: 4px; }
+  .picks { display: grid; gap: 10px; margin: 6px 0 4px; }
+  .pick { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 10px; }
+  .pick .rk { grid-row: span 2; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--navy); color: var(--white); font-weight: 900; }
+  .pick.r2 .rk { background: #3d5aa8; } .pick.r3 .rk { background: #8090b8; }
+  .pick .nm { font-weight: 800; }
+  .pick .nm button { all: unset; cursor: pointer; color: var(--navy); }
+  .pick .nm button:hover { text-decoration: underline; }
+  .pick .nm button:focus-visible { outline: 3px solid rgba(12,44,128,0.3); border-radius: 4px; }
+  .pick .nm small { font-weight: 600; color: var(--muted); }
+  .pick .why { white-space: pre-wrap; word-break: break-word; line-height: 1.55; font-size: 15px; }
+  @media (max-width: 860px) { body.show-detail .mutual-panel { display: none; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .none-yet { color: #8a9098; font-style: italic; margin: 6px 0; }
+</style>
+</head>
+<body>
+
+<div class="login" id="login">
+  <div class="login-card">
+    <div class="badge"><img src="../The brand System/assets/Resala Logo - source.png" alt="Resala AUC" width="1920" height="1080"></div>
+    <h1>Team Match</h1>
+    <p>Who each Board member works best with, and why. Sign in with the Resala account.</p>
+    <div id="google-signin" style="display:flex;justify-content:center;min-height:44px;"></div>
+    <div class="error hidden" id="login-error"></div>
+  </div>
+</div>
+
+<div class="hidden" id="app">
+  <header class="bar">
+    <div class="badge"><img src="../The brand System/assets/Resala Logo - source.png" alt="" width="1920" height="1080"></div>
+    <div>
+      <div class="bar-title">Team Match</div>
+      <div class="bar-sub" id="bar-sub"></div>
+    </div>
+    <span class="spacer"></span>
+    <button class="btn btn-bar" id="refresh" type="button" title="Reload answers">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+      <span class="btn-text">Refresh</span>
+    </button>
+    <button class="btn btn-bar" id="export" type="button" title="Download as CSV">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+      <span class="btn-text">Export CSV</span>
+    </button>
+    <button class="btn btn-bar" id="signout" type="button">Sign out</button>
+  </header>
+
+  <main>
+    <section class="stats" id="stats" aria-label="Summary"></section>
+
+    <section class="panel mutual-panel" aria-labelledby="mutual-title">
+      <h2 id="mutual-title">Mutual matches</h2>
+      <p>Two people who each put the other in their top three. Numbers are the rank each gave the other.</p>
+      <div class="pairs" id="pairs"></div>
+    </section>
+
+    <div class="toolbar">
+      <input type="search" id="search" placeholder="Search name, committee, or any reason…" aria-label="Search">
+      <label>Show
+        <select id="f-show" aria-label="Filter">
+          <option value="">Everyone</option>
+          <option value="answered">Answered</option>
+          <option value="missing">Not answered yet</option>
+        </select>
+      </label>
+      <label>Sort
+        <select id="f-sort" aria-label="Sort">
+          <option value="score">Most chosen</option>
+          <option value="name">Name</option>
+          <option value="committee">Committee</option>
+        </select>
+      </label>
+      <span class="count" id="count"></span>
+    </div>
+
+    <div class="split">
+      <div class="panel list-panel"><div class="list" id="list" role="listbox" aria-label="Board members"></div></div>
+      <article class="panel detail" id="detail" aria-live="polite"></article>
+    </div>
+  </main>
+</div>
+
+<div class="toast hidden" id="toast" role="status"></div>
+
+<script type="module">
+import { mountSignIn, currentSession, sessionToken, signOut, signedOutGuard, isSignInError } from "../admin-auth.js";
+const ENDPOINT = "https://upnmxdgqdkvgzfwqaicb.supabase.co/functions/v1/submit";
+const isPreview = new URLSearchParams(location.search).get("preview") === "1";
+const $ = (id) => document.getElementById(id);
+const norm = (v) => String(v ?? "").trim().toLowerCase();
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }); };
+/* First choice counts 3, second 2, third 1. */
+const POINTS = [3, 2, 1];
+
+let state = { roster: [], subs: [], mutual: [], year: "", selected: "" };
+
+async function api(payload) {
+  if (isPreview) return previewApi();
+  const res = await fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...payload, session: sessionToken() }) });
+  let body; try { body = await res.json(); } catch { throw new Error(`The server answered ${res.status} with no detail.`); }
+  if (!res.ok || body.ok === false) throw signedOutGuard(new Error(body.error || `The server answered ${res.status} with no detail.`));
+  return body;
+}
+
+function absorb(body) {
+  state.year = body.currentYear;
+  state.subs = (body.submissions || []).filter((s) => s.academicYear === state.year);
+  state.mutual = body.mutual || [];
+  /* Everyone on the Board now, plus anyone who answered and has since left it. */
+  const people = new Map(body.roster.map((p) => [norm(p.email), { ...p }]));
+  state.subs.forEach((s) => { if (!people.has(norm(s.email))) people.set(norm(s.email), { email: s.email, name: s.name, committee: s.committee, role: s.role, gone: true }); });
+  state.roster = [...people.values()];
+}
+
+const subOf = (email) => state.subs.find((s) => norm(s.email) === norm(email));
+const personOf = (email) => state.roster.find((p) => norm(p.email) === norm(email));
+const nameOf = (email) => personOf(email)?.name || email;
+function chosenBy(email) {
+  const out = [];
+  state.subs.forEach((s) => s.picks.forEach((p, i) => { if (norm(p.email) === norm(email)) out.push({ by: s, rank: i + 1, reason: p.reason }); }));
+  return out.sort((a, b) => a.rank - b.rank);
+}
+const scoreOf = (email) => chosenBy(email).reduce((n, c) => n + POINTS[c.rank - 1], 0);
+const mutualOf = (email) => state.mutual.filter((m) => norm(m.a) === norm(email) || norm(m.b) === norm(email));
+
+function renderStats() {
+  const answered = state.roster.filter((p) => subOf(p.email)).length;
+  const best = Math.max(0, ...state.roster.map((p) => scoreOf(p.email)));
+  const leaders = best ? state.roster.filter((p) => scoreOf(p.email) === best) : [];
+  const mostChosen = !leaders.length ? "–" : leaders.length === 1 ? `${leaders[0].name} (${best} pts)` : `${leaders.length} tied at ${best} pts`;
+  const items = [
+    ["Answered", `${answered} / ${state.roster.filter((p) => !p.gone).length}`, ""],
+    ["Mutual matches", state.mutual.length, ""],
+    ["Most chosen", mostChosen, "small"],
+    ["Academic year", state.year, "small"]
+  ];
+  $("stats").innerHTML = items.map(([k, v, c]) => `<div class="stat"><div class="v ${c}">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join("");
+  $("pairs").innerHTML = state.mutual.length
+    ? state.mutual.map((m) => `<button type="button" class="pair" data-email="${esc(m.a)}">${esc(nameOf(m.a))} ↔ ${esc(nameOf(m.b))}<small>#${m.rankAB} · #${m.rankBA}</small></button>`).join("")
+    : `<span class="none-yet">None yet. They appear when two people choose each other.</span>`;
+}
+
+function rows() {
+  const q = norm($("search").value), show = $("f-show").value, sort = $("f-sort").value;
+  return state.roster.filter((p) => {
+    const s = subOf(p.email);
+    if (show === "answered" && !s) return false;
+    if (show === "missing" && (s || p.gone)) return false;
+    if (!q) return true;
+    const hay = [p.name, p.committee, p.role, p.email, ...(s?.picks || []).flatMap((x) => [x.name, x.reason]), ...chosenBy(p.email).map((c) => c.reason)].join(" ").toLowerCase();
+    return hay.includes(q);
+  }).sort((a, b) => sort === "name" ? a.name.localeCompare(b.name)
+    : sort === "committee" ? (a.committee.localeCompare(b.committee) || a.name.localeCompare(b.name))
+    : (scoreOf(b.email) - scoreOf(a.email) || a.name.localeCompare(b.name)));
+}
+
+function renderList() {
+  const list = rows();
+  $("count").textContent = `${list.length} of ${state.roster.length} shown`;
+  if (!list.length) { $("list").innerHTML = `<div class="empty"><strong>Nothing matches</strong>Try clearing the search or filter.</div>`; return; }
+  $("list").innerHTML = list.map((p) => {
+    const s = subOf(p.email), by = chosenBy(p.email), mu = mutualOf(p.email).length;
+    return `<button type="button" class="row" role="option" data-email="${esc(norm(p.email))}" aria-selected="${norm(p.email) === state.selected}">
+      <span class="name">${esc(p.name)}</span><span class="when">${s ? esc(fmt(s.updatedAt)) : ""}</span>
+      <span class="pos">${esc([p.role, p.committee].filter(Boolean).join(" · "))}</span>
+      <span class="tags">${s ? `<span class="tag green">Answered</span>` : p.gone ? `<span class="tag">No longer on the Board</span>` : `<span class="tag amber">Not answered</span>`}${by.length ? `<span class="tag blue">Chosen ${by.length}× · ${scoreOf(p.email)} pts</span>` : ""}${mu ? `<span class="tag gold">${mu} mutual</span>` : ""}</span>
+    </button>`;
+  }).join("");
+}
+
+function pickHtml(rank, email, sub, reason, mutualFlag) {
+  const p = personOf(email) || { name: email, committee: "" };
+  return `<div class="pick r${rank}"><span class="rk" aria-label="Rank ${rank}">${rank}</span>
+    <div class="nm"><button type="button" data-go="${esc(norm(email))}">${esc(p.name)}</button> <small>${esc(sub || p.committee || "")}</small>${mutualFlag ? ` <span class="tag gold">Mutual</span>` : ""}</div>
+    <div class="why">${esc(reason)}</div></div>`;
+}
+
+function renderDetail() {
+  const p = personOf(state.selected);
+  if (!p) { $("detail").innerHTML = `<div class="empty"><strong>Select a Board member</strong>See who they chose, and who chose them.</div>`; return; }
+  const s = subOf(p.email), by = chosenBy(p.email);
+  const mutualWith = new Set(mutualOf(p.email).map((m) => norm(norm(m.a) === norm(p.email) ? m.b : m.a)));
+  $("detail").innerHTML = `
+    <div class="detail-head">
+      <button type="button" class="btn back" id="back">← All Board members</button>
+      <h2>${esc(p.name)}</h2>
+      <div class="meta">${esc([p.role, p.committee].filter(Boolean).join(" · "))} · <a href="mailto:${esc(p.email)}">${esc(p.email)}</a></div>
+      <div class="tags">${s ? `<span class="tag green">Answered ${esc(fmt(s.updatedAt))}</span>` : `<span class="tag amber">Not answered yet</span>`}<span class="tag blue">Chosen ${by.length}× · ${scoreOf(p.email)} pts</span></div>
+    </div>
+    <div class="answers">
+      <p class="section-label">Their top three</p>
+      ${s ? `<div class="picks">${s.picks.map((x, i) => pickHtml(i + 1, x.email, x.committee, x.reason, mutualWith.has(norm(x.email)))).join("")}</div>` : `<p class="none-yet">${esc(p.name.split(" ")[0])} hasn't answered yet.</p>`}
+      <p class="section-label">Who chose ${esc(p.name.split(" ")[0])}</p>
+      ${by.length ? `<div class="picks">${by.map((c) => pickHtml(c.rank, c.by.email, `ranked them #${c.rank}`, c.reason, mutualWith.has(norm(c.by.email)))).join("")}</div>` : `<p class="none-yet">Nobody has chosen them yet.</p>`}
+    </div>`;
+  $("back").addEventListener("click", () => { document.body.classList.remove("show-detail"); window.scrollTo({ top: 0 }); });
+}
+
+function select(email) {
+  state.selected = norm(email);
+  renderList(); renderDetail();
+  document.body.classList.add("show-detail");
+  if (window.matchMedia("(max-width: 860px)").matches) window.scrollTo({ top: 0 });
+}
+
+function render() { renderStats(); renderList(); renderDetail(); }
+
+$("list").addEventListener("click", (e) => { const b = e.target.closest(".row"); if (b) select(b.dataset.email); });
+$("detail").addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) select(b.dataset.go); });
+$("pairs").addEventListener("click", (e) => { const b = e.target.closest(".pair"); if (b) select(b.dataset.email); });
+["search", "f-show", "f-sort"].forEach((id) => $(id).addEventListener("input", renderList));
+
+let toastTimer;
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.remove("hidden"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), 2600); }
+
+$("export").addEventListener("click", () => {
+  const cell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const head = ["Name", "Committee", "Role", "Email", ...[1, 2, 3].flatMap((n) => [`Choice ${n}`, `Choice ${n} Reason`]), "Chosen By (count)", "Points", "Updated At"];
+  const lines = [head.map(cell).join(","), ...state.roster.map((p) => {
+    const s = subOf(p.email);
+    return [p.name, p.committee, p.role, p.email, ...[0, 1, 2].flatMap((i) => [s?.picks[i]?.name ?? "", s?.picks[i]?.reason ?? ""]), chosenBy(p.email).length, scoreOf(p.email), s?.updatedAt ?? ""].map(cell).join(",");
+  })];
+  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `resala-team-match-${state.year}.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$("refresh").addEventListener("click", async () => {
+  const b = $("refresh"); b.disabled = true;
+  try { absorb(await api({ mode: "team-match-load" })); render(); toast("Up to date"); } catch (error) { toast(error.message); } finally { b.disabled = false; }
+});
+$("signout").addEventListener("click", () => { signOut(); location.reload(); });
+
+async function load() {
+  const body = await api({ mode: "team-match-load" });
+  absorb(body);
+  $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+  $("bar-sub").textContent = body.viewer?.email ?? "";
+  render();
+}
+function showSignInError(error) { const el = $("login-error"); el.textContent = error.message; el.classList.remove("hidden"); }
+
+/* ?preview=1: a stand-in Board, nothing is read or saved. */
+function previewApi() {
+  const roster = [["Salma Adel", "Branding / Media", "Director"], ["Omar Nabil", "Branding / Media", "Head"], ["Nour Hassan", "HR", "Vice-Director"], ["Karim Fawzy", "HR", "Head"], ["Mariam Tarek", "Operations", "Director"], ["Hana Ibrahim", "Tech", "Director"]]
+    .map(([name, committee, role]) => ({ name, committee, role, email: name.split(" ")[0].toLowerCase() + "@aucegypt.edu" }));
+  const R = (n) => roster.find((p) => p.name.startsWith(n));
+  const sub = (who, ...picks) => ({ academicYear: "2026-2027", email: R(who).email, name: R(who).name, committee: R(who).committee, role: R(who).role, updatedAt: "2026-12-05T10:00:00Z",
+    picks: picks.map((n) => ({ email: R(n).email, name: R(n).name, committee: R(n).committee, reason: `Sample reason why ${R(n).name.split(" ")[0]} is easy to work with.` })) });
+  const submissions = [sub("Salma", "Omar", "Mariam", "Hana"), sub("Omar", "Salma", "Karim", "Nour"), sub("Mariam", "Hana", "Salma", "Nour"), sub("Hana", "Mariam", "Omar", "Karim")];
+  return { ok: true, viewer: { email: "Preview · nothing is saved" }, currentYear: "2026-2027", roster, submissions,
+    mutual: [{ a: R("Omar").email, b: R("Salma").email, rankAB: 1, rankBA: 1 }, { a: R("Hana").email, b: R("Mariam").email, rankAB: 1, rankBA: 1 }, { a: R("Mariam").email, b: R("Salma").email, rankAB: 2, rankBA: 2 }] };
+}
+
+if (isPreview) {
+  load().then(() => { const o = new URLSearchParams(location.search).get("open"); if (o) select(o); });
+} else {
+  mountSignIn({ endpoint: ENDPOINT, container: $("google-signin"), onSignedIn: () => { $("login-error").classList.add("hidden"); return load(); }, onError: showSignInError });
+  if (currentSession()) load().catch((error) => { if (!isSignInError(error)) showSignInError(error); });
+}
+</script>
+</body>
+</html>

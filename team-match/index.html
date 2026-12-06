@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Team Match | Resala AUC</title>
+    <meta name="description" content="Resala AUC Team Match: each Board member names the three people they work best with.">
+    <meta name="theme-color" content="#0c2c80">
+    <meta name="robots" content="noindex">
+    <link rel="icon" type="image/png" href="../favicon.png">
+    <link rel="apple-touch-icon" href="../favicon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;0,800;0,900;1,400&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../forms.css">
+    <style>
+      .who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+      .who .name { font-size: 1.3rem; font-weight: 900; color: var(--navy); line-height: 1.2; }
+      .who .meta { color: var(--muted); font-size: 15px; }
+      .who .spacer { flex: 1; }
+      .signin-box { display: flex; justify-content: center; min-height: 44px; margin-top: 8px; }
+      .pick-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+      .rank { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--navy); color: var(--white); font-weight: 900; font-size: 1.1rem; }
+      .pick-head h2 { margin: 0; font-size: 1.25rem; }
+      .pick-head p { margin: 2px 0 0; color: var(--muted); font-size: 14.5px; }
+      .chosen { margin: -4px 0 14px; font-size: 14.5px; color: var(--muted); }
+      .chosen strong { color: var(--ink); }
+      .done-mark { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #e6f4ec; color: var(--success); font-size: 28px; font-weight: 900; margin-bottom: 12px; }
+      .summary { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 10px; }
+      .summary li { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line, #dfe4ec); border-radius: 10px; }
+      .summary .rank { width: 32px; height: 32px; font-size: 0.95rem; }
+      .summary .who-picked { font-weight: 800; }
+      .summary .why { color: var(--muted); font-size: 14.5px; white-space: pre-wrap; word-break: break-word; }
+      .privacy { font-size: 14px; color: var(--muted); margin: 0; }
+    </style>
+  </head>
+  <body>
+    <header class="hero">
+      <div class="wrap">
+        <div class="topbar">
+          <a class="logo" href="../" aria-label="Resala AUC home">
+            <img src="../The brand System/assets/Resala Logo - source.png" alt="Resala AUC" width="1920" height="1080">
+          </a>
+          <span class="term-pill" id="year-pill">Team Match</span>
+        </div>
+        <h1>Who do you work best with?</h1>
+        <p class="lede">Name the three Board members you work best with, in order, and tell us why. It helps us build next semester's teams around the people who bring out the best in each other.</p>
+      </div>
+    </header>
+
+    <main>
+      <section class="page fade-in" id="view-signin" aria-labelledby="signin-title">
+        <div class="card">
+          <h2 id="signin-title">Sign in with your AUC account</h2>
+          <p>For Directors, Vice-Directors and Heads. Sign in with Google so your answer is truly yours. Only the Presidential Team will see it.</p>
+          <div class="signin-box" id="google-signin"></div>
+          <p class="form-alert" id="signin-error" role="alert" hidden></p>
+        </div>
+      </section>
+
+      <section class="page" id="view-form" aria-labelledby="form-title" hidden>
+        <div class="card">
+          <div class="who">
+            <div>
+              <div class="name" id="me-name"></div>
+              <div class="meta" id="me-meta"></div>
+            </div>
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-ghost" id="signout">Sign out</button>
+          </div>
+        </div>
+
+        <form id="match-form" novalidate>
+          <div class="card">
+            <p class="section-head">Your top three</p>
+            <h2 id="form-title">Choose the people you work best with</h2>
+            <p class="section-desc">Think of who you'd want next to you on a hard week: who you trust, who you communicate with easily, who makes the work better. Anyone on the Board, from any committee. Choose three different people, ranked, with a reason for each.</p>
+            <p class="privacy">🔒 Only the Presidential Team sees your answers. Nobody you choose is told.</p>
+          </div>
+
+          <div id="picks"></div>
+
+          <p class="form-alert" id="form-alert" role="alert" hidden></p>
+          <div class="actions">
+            <span class="spacer"></span>
+            <button type="submit" class="btn btn-primary" id="save-btn">Submit my top three</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="page" id="view-done" aria-labelledby="done-title" hidden>
+        <div class="card">
+          <div class="done-mark" aria-hidden="true">✓</div>
+          <h2 id="done-title">Thank you, your top three is saved</h2>
+          <p>You can change it any time before the deadline. Saving again replaces your earlier answer.</p>
+          <ul class="summary" id="summary"></ul>
+          <div class="actions">
+            <button type="button" class="btn btn-ghost" id="edit-btn">Change my answer</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">Resala AUC · Team Match</footer>
+
+    <script type="module">
+      import { mountSignIn, currentSession, sessionToken, signOut, signedOutGuard, isSignInError } from "../admin-auth.js";
+      const ENDPOINT = "https://upnmxdgqdkvgzfwqaicb.supabase.co/functions/v1/submit";
+      const isPreview = new URLSearchParams(location.search).get("preview") === "1";
+      const PLACES = ["Your first choice", "Your second choice", "Your third choice"];
+      const $ = (id) => document.getElementById(id);
+      const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      let state = { me: null, roster: [], submission: null, year: "", reasonMax: 1500 };
+
+      async function api(payload) {
+        if (isPreview) return previewApi(payload);
+        const res = await fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...payload, session: sessionToken() }) });
+        let body; try { body = await res.json(); } catch { throw new Error(`The server answered ${res.status} with no detail.`); }
+        if (!res.ok || body.ok === false) throw signedOutGuard(new Error(body.error || `The server answered ${res.status} with no detail.`));
+        return body;
+      }
+
+      function show(view) {
+        ["signin", "form", "done"].forEach((v) => { $(`view-${v}`).hidden = v !== view; });
+        window.scrollTo({ top: 0 });
+      }
+
+      const draftKey = () => `resala-team-match:${state.year}:${state.me?.email}`;
+
+      function buildPicks() {
+        const groups = new Map();
+        state.roster.forEach((p) => { if (!groups.has(p.committee)) groups.set(p.committee, []); groups.get(p.committee).push(p); });
+        const options = [...groups].map(([committee, people]) =>
+          `<optgroup label="${esc(committee || "Board")}">${people.map((p) => `<option value="${esc(p.email)}">${esc(p.name)}${p.role ? ` · ${esc(p.role)}` : ""}</option>`).join("")}</optgroup>`).join("");
+        $("picks").innerHTML = PLACES.map((place, i) => `
+          <div class="card">
+            <div class="pick-head">
+              <span class="rank" aria-hidden="true">${i + 1}</span>
+              <div><h2>${place}</h2><p>${i === 0 ? "The person you work best with." : i === 1 ? "Next best." : "Third."}</p></div>
+            </div>
+            <div class="field" data-field="pick${i}">
+              <label class="field-label" for="pick${i}">Board member<span class="req" aria-hidden="true">*</span></label>
+              <select id="pick${i}" data-pick="${i}"><option value="">Choose a person</option>${options}</select>
+              <p class="error-msg">Choose a person.</p>
+            </div>
+            <div class="field" data-field="reason${i}" style="margin-bottom:0;">
+              <label class="field-label" for="reason${i}">Why them?<span class="req" aria-hidden="true">*</span></label>
+              <p class="hint">What makes working with them work: how you communicate, what they bring, a moment it showed.</p>
+              <textarea id="reason${i}" maxlength="${state.reasonMax}"></textarea>
+              <p class="error-msg">Tell us why you chose them.</p>
+            </div>
+          </div>`).join("");
+      }
+
+      /* A person chosen in one slot can't be chosen in another. */
+      function syncTaken() {
+        const chosen = [0, 1, 2].map((i) => $(`pick${i}`).value);
+        [0, 1, 2].forEach((i) => {
+          $(`pick${i}`).querySelectorAll("option[value]").forEach((o) => {
+            if (!o.value) return;
+            o.disabled = chosen.some((v, j) => j !== i && v === o.value);
+          });
+        });
+      }
+
+      function fill(values) {
+        [0, 1, 2].forEach((i) => {
+          const p = values?.[i] || {};
+          const sel = $(`pick${i}`);
+          sel.value = state.roster.some((r) => r.email === p.email) ? p.email : "";
+          $(`reason${i}`).value = p.reason || "";
+        });
+        syncTaken();
+      }
+
+      const collect = () => [0, 1, 2].map((i) => ({ email: $(`pick${i}`).value, reason: $(`reason${i}`).value.trim() }));
+
+      function openForm() {
+        let draft = null; try { draft = JSON.parse(localStorage.getItem(draftKey()) || "null"); } catch {}
+        fill(draft || state.submission?.picks);
+        document.querySelectorAll(".field.invalid").forEach((f) => f.classList.remove("invalid"));
+        $("form-alert").hidden = true;
+        show("form");
+      }
+
+      function showDone(submission) {
+        $("summary").innerHTML = submission.picks.map((p, i) => `<li><span class="rank" aria-hidden="true">${i + 1}</span><div><div class="who-picked">${esc(p.name)} <span class="why">· ${esc(p.committee)}</span></div><div class="why">${esc(p.reason)}</div></div></li>`).join("");
+        show("done");
+      }
+
+      function absorb(body) {
+        state.me = body.me; state.roster = body.roster; state.submission = body.submission; state.year = body.academicYear; state.reasonMax = body.reasonMax || 1500;
+        $("year-pill").textContent = `Team Match · ${state.year}`;
+        $("me-name").textContent = state.me.name;
+        $("me-meta").textContent = [state.me.role, state.me.committee].filter(Boolean).join(" · ");
+        buildPicks();
+      }
+
+      async function load() {
+        absorb(await api({ mode: "team-match-form" }));
+        if (state.submission && state.submission.picks.length) showDone(state.submission); else openForm();
+      }
+
+      $("picks").addEventListener("change", (e) => { if (e.target.dataset.pick !== undefined) { syncTaken(); e.target.closest(".field").classList.remove("invalid"); } });
+      let draftTimer;
+      $("match-form").addEventListener("input", (e) => {
+        const wrap = e.target.closest("[data-field]");
+        if (wrap?.classList.contains("invalid") && (e.target.value || "").trim()) wrap.classList.remove("invalid");
+        clearTimeout(draftTimer);
+        draftTimer = setTimeout(() => { try { localStorage.setItem(draftKey(), JSON.stringify(collect())); } catch {} }, 300);
+      });
+
+      let saving = false;
+      $("match-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (saving) return;
+        const picks = collect();
+        const bad = [];
+        picks.forEach((p, i) => { if (!p.email) bad.push(`pick${i}`); if (!p.reason) bad.push(`reason${i}`); });
+        document.querySelectorAll("[data-field]").forEach((w) => w.classList.toggle("invalid", bad.includes(w.dataset.field)));
+        const alertBox = $("form-alert");
+        if (bad.length) {
+          alertBox.textContent = bad.length === 1 ? "One answer is missing. It's highlighted." : `${bad.length} answers are missing. They're highlighted.`;
+          alertBox.hidden = false;
+          document.querySelector(`[data-field="${bad[0]}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+          return;
+        }
+        saving = true;
+        const btn = $("save-btn"); btn.disabled = true; btn.innerHTML = '<span class="spinner" aria-hidden="true"></span> Saving…';
+        try {
+          const body = await api({ mode: "team-match-submit", picks });
+          try { localStorage.removeItem(draftKey()); } catch {}
+          state.submission = body.submission;
+          alertBox.hidden = true;
+          showDone(body.submission);
+        } catch (error) {
+          alertBox.textContent = error.message; alertBox.hidden = false;
+        } finally {
+          saving = false; btn.disabled = false; btn.textContent = "Submit my top three";
+        }
+      });
+
+      $("edit-btn").addEventListener("click", openForm);
+      $("signout").addEventListener("click", () => { signOut(); location.reload(); });
+      function signInError(error) { const el = $("signin-error"); el.textContent = error.message; el.hidden = false; show("signin"); }
+
+      /* ?preview=1: a stand-in Board, nothing is read or saved. */
+      function previewApi(payload) {
+        const roster = [
+          ["Branding / Media", "Director", "Salma Adel"], ["Branding / Media", "Head", "Omar Nabil"], ["HR", "Vice-Director", "Nour Hassan"],
+          ["HR", "Head", "Karim Fawzy"], ["Operations", "Director", "Mariam Tarek"], ["Operations", "Head", "Youssef Samir"],
+          ["Tech", "Director", "Hana Ibrahim"], ["Visits", "Head", "Ali Mostafa"]
+        ].map(([committee, role, name]) => ({ committee, role, name, email: name.toLowerCase().replace(/\s+/g, ".") + "@aucegypt.edu" }));
+        if (payload.mode === "team-match-submit") {
+          const picks = payload.picks.map((p) => { const r = roster.find((x) => x.email === p.email); return { ...p, name: r.name, committee: r.committee }; });
+          return { ok: true, submission: { picks } };
+        }
+        return { ok: true, me: { name: "Preview · nothing is saved", role: "Director", committee: "Initiatives", email: "me@aucegypt.edu" }, academicYear: "2026-2027", reasonMax: 1500, roster, submission: null };
+      }
+
+      if (isPreview) {
+        load();
+      } else {
+        mountSignIn({ endpoint: ENDPOINT, container: $("google-signin"), onSignedIn: () => { $("signin-error").hidden = true; return load(); }, onError: signInError });
+        if (currentSession()) load().catch((error) => { if (!isSignInError(error)) signInError(error); });
+      }
+    </script>
+  </body>
+</html>

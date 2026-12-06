@@ -39,6 +39,10 @@ import {
   normalizeName, planUpsert, PREP_ENOUGH_OPTIONS, PREP_START_OPTIONS, REPEATED_EVENTS, reportFromRow, reportKey,
   ReportError, ROLE_QUESTIONS, rowFromReport, validateReport, type StoredReport
 } from "./event-reports.ts";
+import {
+  boardRoster, matchKey, MatchError, mutualMatches, PICKS, REASON_MAX, rowFromSubmission, submissionFromRow,
+  TEAM_MATCH_HEADERS, validatePicks, type MatchSubmission
+} from "./team-match.ts";
 const requestIdentity = new AsyncLocalStorage<RequestIdentity>();
 const GMAIL_CLIENT_SECRET = Deno.env.get("GMAIL_CLIENT_SECRET") ?? "";
 const GMAIL_REFRESH_TOKEN = Deno.env.get("GMAIL_REFRESH_TOKEN") ?? "";
@@ -2814,6 +2818,26 @@ Deno.serve((request) =>
         throw error;
       }
       throw new Error("Unknown event report action.");
+    }
+
+    if (String((payload as { mode?: string }).mode ?? "").startsWith("team-match-")) {
+      if (!SHEET_ID) throw new Error("SHEET_ID is not configured.");
+      const token = await getGoogleAccessToken();
+      const mode = (payload as { mode?: string }).mode;
+      try {
+        if (mode === "team-match-form") return jsonResponse({ ok: true, ...(await loadTeamMatchForm(token)) });
+        if (mode === "team-match-submit") {
+          return jsonResponse({ ok: true, ...(await submitTeamMatch(token, (payload as { picks?: unknown }).picks)) });
+        }
+        if (mode === "team-match-load") {
+          const viewer = requireViewer(TEAM_MATCH_VIEWER_EMAILS, "Team Match");
+          return jsonResponse({ ok: true, viewer, ...(await loadTeamMatchDashboard(token)) });
+        }
+      } catch (error) {
+        if (error instanceof MatchError) return jsonResponse({ ok: false, error: error.message }, 400);
+        throw error;
+      }
+      throw new Error("Unknown team match action.");
     }
 
     if (
@@ -14777,6 +14801,71 @@ function viewerList(envName: string): string[] {
    without also showing anyone the candid continuity answers. */
 const BOARD_CONTINUITY_VIEWER_EMAILS = viewerList("BOARD_CONTINUITY_VIEWER_EMAILS");
 const EVENT_REPORTS_VIEWER_EMAILS = viewerList("EVENT_REPORTS_VIEWER_EMAILS");
+/* Who rates whom is the most sensitive answer the Board gives: its own list. */
+const TEAM_MATCH_VIEWER_EMAILS = viewerList("TEAM_MATCH_VIEWER_EMAILS");
+
+/* ---------- Team Match: each Board member's top three to work with ---------- */
+const TEAM_MATCH_SHEET_NAME = "Team Match";
+
+async function readTeamMatchRows(token: string): Promise<string[][]> {
+  await ensureSheetTab(token, TEAM_MATCH_SHEET_NAME);
+  await ensureSheetHeaders(token, TEAM_MATCH_SHEET_NAME, TEAM_MATCH_HEADERS);
+  const width = columnLetter(TEAM_MATCH_HEADERS.length);
+  const response = await sheetsFetch(token, "GET", sheetRange(TEAM_MATCH_SHEET_NAME, `A2:${width}`));
+  return ((await response.json()).values ?? []) as string[][];
+}
+
+/** The Google-verified caller must be on the Board; returns them and the roster. */
+async function teamMatchCaller(token: string) {
+  const email = normalize(signedInEmail());
+  const roster = boardRoster((await loadHierarchy(token, true)).entries);
+  const me = roster.find((p) => p.email === email);
+  if (!me) {
+    throw new MatchError("This form is for Board members (Directors, Vice-Directors and Heads). Your account isn't on the Board list. Sign in with your AUC account, or ask HR to add you.");
+  }
+  return { me, roster };
+}
+
+async function loadTeamMatchForm(token: string) {
+  const { me, roster } = await teamMatchCaller(token);
+  const year = academicYear(new Date());
+  const mine = (await readTeamMatchRows(token)).map(submissionFromRow).find((s) => s.key === matchKey(year, me.email));
+  return {
+    me, academicYear: year, picksAllowed: PICKS, reasonMax: REASON_MAX,
+    roster: roster.filter((p) => p.email !== me.email),
+    submission: mine ?? null
+  };
+}
+
+async function submitTeamMatch(token: string, input: unknown) {
+  const { me, roster } = await teamMatchCaller(token);
+  const picks = validatePicks(input, roster, me.email);
+  const year = academicYear(new Date());
+  const key = matchKey(year, me.email);
+  const rows = await readTeamMatchRows(token);
+  const index = rows.findIndex((row) => row[0] === key);
+  const now = new Date().toISOString();
+  const submission: MatchSubmission = {
+    key, academicYear: year, email: me.email, name: me.name, committee: me.committee, role: me.role, picks,
+    submittedAt: index >= 0 ? String(rows[index][18] ?? now) || now : now, updatedAt: now
+  };
+  const row = rowFromSubmission(submission);
+  const width = columnLetter(TEAM_MATCH_HEADERS.length);
+  if (index >= 0) {
+    const n = index + 2;
+    await sheetsFetch(token, "PUT", `${sheetRange(TEAM_MATCH_SHEET_NAME, `A${n}:${width}${n}`)}?valueInputOption=RAW`, { values: [row] });
+  } else {
+    await sheetsFetch(token, "POST", `${sheetRange(TEAM_MATCH_SHEET_NAME, `A:${width}`)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: [row] });
+  }
+  return { saved: true, submission };
+}
+
+async function loadTeamMatchDashboard(token: string) {
+  const roster = boardRoster((await loadHierarchy(token, true)).entries);
+  const submissions = (await readTeamMatchRows(token)).map(submissionFromRow).filter((s) => s.email);
+  const year = academicYear(new Date());
+  return { currentYear: year, roster, submissions, mutual: mutualMatches(submissions.filter((s) => s.academicYear === year)) };
+}
 
 /** The signed-in caller must be on `allowed`; one check for every leadership dashboard. */
 function requireViewer(allowed: string[], dashboard: string): { name: string; email: string } {
