@@ -1,7 +1,7 @@
 /*
  * Team Match: each Board member (Presidential Team, Directors, Vice-Directors,
- * Heads) names the five Board members they work best with, ranked, with an
- * optional note on each. Pure rules only, so they can be tested without the
+ * Heads) names the five Board members they work best with, ranked, with a
+ * note on why for each. Pure rules only, so they can be tested without the
  * Sheets plumbing in index.ts.
  */
 
@@ -72,7 +72,7 @@ export function boardRoster(
     order(a.tier) - order(b.tier) || a.committee.localeCompare(b.committee) || a.name.localeCompare(b.name));
 }
 
-/** Exactly five different Board members, ranked, never yourself; a note on each is optional. */
+/** Exactly five different Board members, ranked, never yourself, each with a note on why. */
 export function validatePicks(input: unknown, roster: RosterPerson[], selfEmail: string): Pick[] {
   if (!Array.isArray(input)) throw new MatchError(`Choose your top ${PICKS}.`);
   if (input.length > PICKS) throw new MatchError(`Choose only your top ${PICKS}.`);
@@ -89,6 +89,7 @@ export function validatePicks(input: unknown, roster: RosterPerson[], selfEmail:
     if (!person) throw new MatchError(`Your ${place} choice isn't on the Board list. Reload the page and choose again.`);
     if (picks.some((p) => p.email === email)) throw new MatchError(`Choose ${PICKS} different people.`);
     const reason = String(raw.reason ?? "").trim();
+    if (!reason) throw new MatchError(`Tell us why you chose ${person.name}.`);
     if (reason.length > REASON_MAX) throw new MatchError(`Your note on ${person.name} is too long (${REASON_MAX} characters at most).`);
     picks.push({ email, name: person.name, committee: person.committee, reason });
   }

@@ -45,6 +45,8 @@
       .slot textarea { margin-top: 10px; min-height: 64px; width: 100%; }
       .note-label { display: block; margin-top: 10px; font-size: 14px; font-weight: 700; color: var(--muted); }
       .note-label + textarea { margin-top: 4px; }
+      .slot textarea[aria-invalid="true"] { border-color: var(--danger); background: var(--danger-soft); }
+      .note-missing { margin: 6px 0 0; color: var(--danger); font-size: 14px; font-weight: 600; }
 
       /* The Board to choose from */
       .picker-tools { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 4px; }
@@ -119,7 +121,7 @@
               <h2 id="form-title">Your top five</h2>
               <span class="tally" id="tally" aria-live="polite"></span>
             </div>
-            <p class="section-desc">Think of who you'd want next to you on a hard week: who you trust, who you talk to easily, who makes the work better. Anyone on the Board, from any level or committee. Tap people below to add them, then use the arrows to put them in order. A note on why is optional but helps a lot.</p>
+            <p class="section-desc">Think of who you'd want next to you on a hard week: who you trust, who you talk to easily, who makes the work better. Anyone on the Board, from any level or committee. Tap people below to add them, then use the arrows to put them in order. Then write a short note on why for each one.</p>
             <ol class="slots" id="slots"></ol>
             <p class="privacy">🔒 Only the Presidential Team sees your answers. Nobody you choose is told.</p>
           </div>
@@ -168,6 +170,7 @@
         { id: "upper", label: "Upper Board", hint: "Directors and Vice-Directors" },
         { id: "high", label: "High Board", hint: "Heads and Co-Treasurers" }
       ];
+      let showMissing = false;
       let state = { me: null, roster: [], tiers: DEFAULT_TIERS, submission: null, year: "", reasonMax: 1500, max: 5, picks: [], tier: "", query: "" };
 
       async function api(payload) {
@@ -203,8 +206,9 @@
                 <button type="button" class="icon-btn remove" data-remove aria-label="Remove ${esc(p.name)}">×</button>
               </div>
             </div>
-            <label class="note-label" for="note${i}">Why ${esc(p.name.split(" ")[0])}? <span style="font-weight:500">(optional)</span></label>
-            <textarea id="note${i}" data-note="${i}" maxlength="${state.reasonMax}" placeholder="How you communicate, what they bring, a moment it showed.">${esc(pick.reason)}</textarea>
+            <label class="note-label" for="note${i}">Why ${esc(p.name.split(" ")[0])}?<span class="req" aria-hidden="true">*</span></label>
+            <textarea id="note${i}" data-note="${i}" maxlength="${state.reasonMax}" required aria-required="true" aria-invalid="${showMissing && !pick.reason.trim()}" placeholder="How you communicate, what they bring, a moment it showed.">${esc(pick.reason)}</textarea>
+            ${showMissing && !pick.reason.trim() ? `<p class="note-missing">Tell us why you chose ${esc(p.name.split(" ")[0])}.</p>` : ""}
           </li>`;
         });
         const empty = Array.from({ length: state.max - state.picks.length }, (_, k) =>
@@ -250,6 +254,7 @@
       }
 
       function openForm() {
+        showMissing = false;
         let draft = null; try { draft = JSON.parse(localStorage.getItem(draftKey()) || "null"); } catch {}
         const source = Array.isArray(draft) ? draft : state.submission?.picks || [];
         state.picks = source.filter((p) => person(p.email)).slice(0, state.max).map((p) => ({ email: p.email, reason: p.reason || "" }));
@@ -273,8 +278,9 @@
 
       async function load() {
         absorb(await api({ mode: "team-match-form" }));
-        /* An answer from when the form asked for three is reopened to finish. */
-        if (state.submission && state.submission.picks.length >= state.max) showDone(state.submission); else openForm();
+        /* An answer with fewer than five, or without a note on each, is reopened to finish. */
+        const complete = state.submission && state.submission.picks.length >= state.max && state.submission.picks.every((p) => String(p.reason || "").trim());
+        if (complete) showDone(state.submission); else openForm();
       }
 
       $("picker").addEventListener("click", (e) => { const b = e.target.closest(".person"); if (b && !b.disabled) toggle(b.dataset.email); });
@@ -299,6 +305,10 @@
       $("slots").addEventListener("input", (e) => {
         if (e.target.dataset.note === undefined) return;
         state.picks[Number(e.target.dataset.note)].reason = e.target.value;
+        if (e.target.value.trim() && e.target.getAttribute("aria-invalid") === "true") {
+          e.target.setAttribute("aria-invalid", "false");
+          e.target.parentElement.querySelector(".note-missing")?.remove();
+        }
         clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 300);
       });
 
@@ -312,6 +322,15 @@
           alertBox.textContent = `Choose ${left} more ${left === 1 ? "person" : "people"}. You need ${state.max} in all.`;
           alertBox.hidden = false;
           $("slots").scrollIntoView({ block: "start", behavior: "smooth" });
+          return;
+        }
+        const missing = state.picks.filter((p) => !p.reason.trim()).length;
+        if (missing) {
+          showMissing = true; renderSlots();
+          alertBox.textContent = missing === 1 ? "One note is missing. It's highlighted." : `${missing} notes are missing. They're highlighted.`;
+          alertBox.hidden = false;
+          const first = $("slots").querySelector('textarea[aria-invalid="true"]');
+          first?.scrollIntoView({ block: "center", behavior: "smooth" }); first?.focus({ preventScroll: true });
           return;
         }
         saving = true;

@@ -31,9 +31,9 @@ const entries = [
 const roster = boardRoster(entries);
 const picks = () => [
   { email: "bea@aucegypt.edu", reason: "Fast" },
-  { email: "cy@aucegypt.edu", reason: "" },
+  { email: "cy@aucegypt.edu", reason: "Steady" },
   { email: "eve@aucegypt.edu", reason: "Organized" },
-  { email: "pres@aucegypt.edu" },
+  { email: "pres@aucegypt.edu", reason: "Clear" },
   { email: "tre@aucegypt.edu", reason: "Calm" }
 ];
 
@@ -46,15 +46,15 @@ Deno.test("roster: board only, grouped Presidential > Upper > High, deduped, com
   assertEquals(roster.find((p) => p.email === "co@aucegypt.edu")?.committee, "Treasurer");
 });
 
-Deno.test("valid picks keep order, fill names, and notes are optional", () => {
+Deno.test("valid picks keep order and fill names", () => {
   const out = validatePicks(picks(), roster, "ali@aucegypt.edu");
   assertEquals(out.map((p) => p.name), ["Bea", "Cy", "Eve", "Pres", "Tre"]);
-  assertEquals(out.map((p) => p.reason), ["Fast", "", "Organized", "", "Calm"]);
+  assertEquals(out.map((p) => p.reason), ["Fast", "Steady", "Organized", "Clear", "Calm"]);
 });
 
 Deno.test("exactly five, all different, not yourself, on the board", () => {
   assertThrows(() => validatePicks(picks().slice(0, 4), roster, "ali@aucegypt.edu"), "fifth person");
-  assertThrows(() => validatePicks([...picks(), { email: "ali@aucegypt.edu" }], roster, "dee@aucegypt.edu"), "only your top 5");
+  assertThrows(() => validatePicks([...picks(), { email: "ali@aucegypt.edu", reason: "x" }], roster, "dee@aucegypt.edu"), "only your top 5");
   const dup = picks(); dup[4].email = "bea@aucegypt.edu";
   assertThrows(() => validatePicks(dup, roster, "ali@aucegypt.edu"), "5 different");
   assertThrows(() => validatePicks(picks(), roster, "BEA@aucegypt.edu"), "yourself");
@@ -63,8 +63,10 @@ Deno.test("exactly five, all different, not yourself, on the board", () => {
   assertThrows(() => validatePicks("nope", roster, "ali@aucegypt.edu"), "Choose your top 5");
 });
 
-Deno.test("a note stays within the limit", () => {
-  const p = picks(); p[1].reason = "x".repeat(1501);
+Deno.test("each pick needs a note, within the limit", () => {
+  const p = picks(); p[1].reason = "   ";
+  assertThrows(() => validatePicks(p, roster, "ali@aucegypt.edu"), "why you chose Cy");
+  p[1].reason = "x".repeat(1501);
   assertThrows(() => validatePicks(p, roster, "ali@aucegypt.edu"), "too long");
 });
 
