@@ -70,13 +70,23 @@ Ask two things:
 3. Click **Add**, then **Connect**. The portal opens in a new tab: sign in with Google
    if asked, check it shows **their own** email, and click **Allow**. The tab returns
    to Claude.
-4. **Skills.** Make sure **Settings → Capabilities → Code execution and file
-   creation** is on (skills need it). Then on the portal's **Connect Claude** page,
+4. **Code execution and its network access.** In **Settings → Capabilities**, turn
+   on **Code execution and file creation** (skills need it). Under its network
+   access, allow these domains, plus package managers (PyPI), which Claude uses to
+   install the PowerPoint library:
+   - `upnmxdgqdkvgzfwqaicb.supabase.co` (uploads decks to the team's Drive)
+   - `resala-auc.github.io` (the Resala logo on the slides)
+
+   On a Team or Enterprise plan only an owner can change this (Organization
+   settings → Capabilities → Code execution): ask the President. On a personal plan,
+   if there's no field for specific domains, leave it: decks then come as a file to
+   drag into Drive. Don't switch to "all domains" just for this.
+5. **Skills.** On the portal's **Connect Claude** page,
    download the seven skills: `event-brief`, `sponsorship-packages`,
    `prospect-list`, `fact-sheet`, `general-pitch`, `log-update`, `personalized-deck`. Upload each zip in
    **Settings → Capabilities → Skills** (don't unzip them).
-5. In a **new chat**, make sure the **Resala sponsorship** connector is switched on
-   (the tools / "+" menu), then go to Step 4.
+6. In a **new chat** (old chats keep the old tools), make sure the **Resala
+   sponsorship** connector is switched on (the tools / "+" menu), then go to Step 4.
 
 ### Step 3B: Connect Claude Code
 
@@ -89,12 +99,25 @@ Ask two things:
    **Sponsorship connection**. (Never into the chat.)
 4. Quit Claude Code completely and open it again, then run `/sponsorship-setup`. It
    checks the connection and web search. Then go to Step 4.
+5. **Only if they'll build deck files:** install the PowerPoint library,
+   `python3 -m pip install --user python-pptx`. Recommended too, so Claude can check
+   each slide as a picture: LibreOffice (libreoffice.org) and the fonts **Bebas Neue**
+   and **Montserrat** (free on fonts.google.com). Claude Code needs no network
+   setting.
+
+### Step 3C: Drive access (to open the decks)
+
+Decks are saved in the team's **Shared Drive**. To open them, their Google account
+must be a member: ask the President to add them (Contributor is enough). Without it,
+a deck link asks them to request access.
 
 ### Step 4: Test it
 
 Ask the sponsorship connector "who am I?" (`whoami`). It should return their email
-and role. Then list the events (`list_events`) and show them what's there. If either
-fails, see Troubleshooting.
+and role. Then list the events (`list_events`) and show them what's there. Check
+the connector has **16 tools**, including `save_sponsorship_packages` and
+`get_deck_upload_link`; fewer means an old chat or an old connection (see
+Troubleshooting). If anything fails, see Troubleshooting.
 
 ### Step 5: Explain how the team works (keep it short)
 
@@ -118,8 +141,10 @@ In the app, just ask in plain words.
 - **Contact details never go to Claude.** Names, phones and emails of sponsor people
   are added on the prospect in the portal, where only the team sees them.
 - Every fact needs a source; "couldn't find" is a fine answer, guessing isn't.
-- Decks are drawn in Resala's brand; share the event's flyer and they pick up its
-  colors too.
+- Decks follow the team's design (navy and gold, from the Back to School × Arrw
+  proposal); share the event's flyer and they pick up its colors too. After a Head
+  approves a deck, ask Claude to "build the deck file for <company>": it lands in the
+  team's Drive and on the prospect in the portal.
 
 Finish by suggesting a first real task that fits their role (for a member:
 "log your last sponsor conversation" or "research one company on the pipeline").
@@ -133,6 +158,11 @@ Finish by suggesting a first real task that fits their role (for a member:
 | Claude app: connector says it can't connect / authorization failed | Remove the connector, add it again with the exact URL, click Connect, Allow in the portal |
 | Claude app: no "Add custom connector" | Team/Enterprise plan: an organisation owner must allow or add it |
 | Claude app: skills don't run | Turn on Code execution and file creation; check each skill is uploaded and switched on |
+| Some sponsorship tools are missing (fewer than 16) | Start a new chat; if still missing, disconnect and reconnect the connector (Settings → Connectors). Claude Code: quit and reopen |
+| Deck upload "blocked" or "connection refused" (Claude app) | The network access in Step 3A.4 doesn't allow `upnmxdgqdkvgzfwqaicb.supabase.co`; meanwhile drag the file Claude gives into the team's deck folder |
+| Deck upload: "Google can't reach the deck folder" / "Shared Drive" | Server setup; tell the President |
+| A deck link asks to request access | Their Google account isn't in the Shared Drive (Step 3C) |
+| Claude Code: "No module named pptx" | Step 3B.5 |
 | Claude Code: "connection missing, expired or revoked" | Make a new connection in the portal, `/plugin configure sponsorship@resala-auc`, restart Claude Code |
 | Claude Code: `/plugin configure` says not found | The install script didn't run; run Step 3B.1 again |
 | "Only a Head… can" | Their role doesn't allow it; ask the President |

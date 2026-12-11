@@ -557,6 +557,7 @@ async function viewSetup() {
     <div class="card">
       <h2>New here? Let Claude set it up</h2>
       <p>Download the <a href="CLAUDE-SETUP.md" download>setup guide</a>, attach it in a Claude chat and say “help me set this up”. Claude walks you through everything below, one step at a time.</p>
+      <p class="small muted">To open the team's decks, your Google account must be in the team's Shared Drive: ask the President to add you.</p>
     </div>
     <div class="card">
       <h2>Connect the Claude app</h2>
@@ -566,9 +567,13 @@ async function viewSetup() {
         <li>Name it <strong>Resala sponsorship</strong>, and paste this address:
           <div class="token-box">${API}/mcp</div></li>
         <li>Click <strong>Connect</strong>. Claude opens this portal: sign in and click <strong>Allow</strong>.</li>
+        <li>In <strong>Settings → Capabilities</strong>, turn on <strong>Code execution and file creation</strong>. Under its network access, allow package managers and these two domains, so Claude can put decks in the team's Drive:
+          <div class="token-box">${new URL(API).host}<br>resala-auc.github.io</div>
+          <span class="small muted">On a Team plan only an owner can change this: ask the President. If you can't add domains, decks come as a file to drag into Drive.</span></li>
         <li>Add the sponsorship skills so Claude knows the team's way of working: download
           ${SKILLS.map((s, i) => html`${i ? ", " : ""}<a href="skills/${s}.zip" download>${s}</a>`)},
-          then upload each in <strong>Settings → Capabilities → Skills</strong>.</li>
+          then upload each in <strong>Settings → Capabilities → Skills</strong>. When a skill is updated, delete the old one and upload it again.</li>
+        <li>Open a <strong>new chat</strong> (old chats keep the old tools) and ask “who am I in Resala sponsorship?”.</li>
       </ol>
       <p class="small muted">Using Claude with your organisation's plan? An owner may need to add the connector first.</p>
     </div>
@@ -582,6 +587,7 @@ async function viewSetup() {
         <li>Make a connection below and copy it.</li>
         <li>In Claude Code, type <code>/plugin configure sponsorship@resala-auc</code> and paste it into <strong>Sponsorship connection</strong> (the setup script above can also ask you for it). Never paste it into the chat itself.</li>
         <li>Restart Claude Code, then type <code>/sponsorship-setup</code> to check it works.</li>
+        <li>Building deck files? Install the PowerPoint library once: <code>python3 -m pip install --user python-pptx</code>. LibreOffice and the fonts Bebas Neue and Montserrat (fonts.google.com) let Claude check each slide by eye.</li>
       </ol>
       ${fresh ? html`
         <p class="notice"><strong>Copy this now.</strong> It is shown once. Anyone who has it can save drafts as you, so don't share it or paste it in a chat.</p>
