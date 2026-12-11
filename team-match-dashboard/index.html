@@ -24,7 +24,7 @@
   .picks { display: grid; gap: 10px; margin: 6px 0 4px; }
   .pick { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 10px; }
   .pick .rk { grid-row: span 2; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--navy); color: var(--white); font-weight: 900; }
-  .pick.r2 .rk { background: #3d5aa8; } .pick.r3 .rk { background: #8090b8; }
+  .pick.r2 .rk { background: #2a4796; } .pick.r3 .rk { background: #4a64a8; } .pick.r4 .rk { background: #6f84b9; } .pick.r5 .rk { background: #93a3c9; }
   .pick .nm { font-weight: 800; }
   .pick .nm button { all: unset; cursor: pointer; color: var(--navy); }
   .pick .nm button:hover { text-decoration: underline; }
@@ -71,7 +71,7 @@
 
     <section class="panel mutual-panel" aria-labelledby="mutual-title">
       <h2 id="mutual-title">Mutual matches</h2>
-      <p>Two people who each put the other in their top three. Numbers are the rank each gave the other.</p>
+      <p>Two people who each put the other in their top five. Numbers are the rank each gave the other.</p>
       <div class="pairs" id="pairs"></div>
     </section>
 
@@ -84,11 +84,20 @@
           <option value="missing">Not answered yet</option>
         </select>
       </label>
+      <label>Level
+        <select id="f-tier" aria-label="Level">
+          <option value="">All levels</option>
+          <option value="presidential">Presidential Team</option>
+          <option value="upper">Upper Board</option>
+          <option value="high">High Board</option>
+        </select>
+      </label>
       <label>Sort
         <select id="f-sort" aria-label="Sort">
           <option value="score">Most chosen</option>
           <option value="name">Name</option>
           <option value="committee">Committee</option>
+          <option value="tier">Level</option>
         </select>
       </label>
       <span class="count" id="count"></span>
@@ -111,8 +120,9 @@ const $ = (id) => document.getElementById(id);
 const norm = (v) => String(v ?? "").trim().toLowerCase();
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }); };
-/* First choice counts 3, second 2, third 1. */
-const POINTS = [3, 2, 1];
+/* First choice counts 5, then 4, 3, 2, 1. */
+const POINTS = [5, 4, 3, 2, 1];
+const TIER_LABEL = { presidential: "Presidential Team", upper: "Upper Board", high: "High Board" };
 
 let state = { roster: [], subs: [], mutual: [], year: "", selected: "" };
 
@@ -163,16 +173,19 @@ function renderStats() {
 }
 
 function rows() {
-  const q = norm($("search").value), show = $("f-show").value, sort = $("f-sort").value;
+  const q = norm($("search").value), show = $("f-show").value, sort = $("f-sort").value, tier = $("f-tier").value;
+  const tierOrder = (p) => ["presidential", "upper", "high"].indexOf(p.tier ?? "high");
   return state.roster.filter((p) => {
     const s = subOf(p.email);
     if (show === "answered" && !s) return false;
     if (show === "missing" && (s || p.gone)) return false;
+    if (tier && p.tier !== tier) return false;
     if (!q) return true;
     const hay = [p.name, p.committee, p.role, p.email, ...(s?.picks || []).flatMap((x) => [x.name, x.reason]), ...chosenBy(p.email).map((c) => c.reason)].join(" ").toLowerCase();
     return hay.includes(q);
   }).sort((a, b) => sort === "name" ? a.name.localeCompare(b.name)
     : sort === "committee" ? (a.committee.localeCompare(b.committee) || a.name.localeCompare(b.name))
+    : sort === "tier" ? (tierOrder(a) - tierOrder(b) || a.committee.localeCompare(b.committee) || a.name.localeCompare(b.name))
     : (scoreOf(b.email) - scoreOf(a.email) || a.name.localeCompare(b.name)));
 }
 
@@ -184,7 +197,7 @@ function renderList() {
     const s = subOf(p.email), by = chosenBy(p.email), mu = mutualOf(p.email).length;
     return `<button type="button" class="row" role="option" data-email="${esc(norm(p.email))}" aria-selected="${norm(p.email) === state.selected}">
       <span class="name">${esc(p.name)}</span><span class="when">${s ? esc(fmt(s.updatedAt)) : ""}</span>
-      <span class="pos">${esc([p.role, p.committee].filter(Boolean).join(" · "))}</span>
+      <span class="pos">${esc([p.role, p.committee === TIER_LABEL[p.tier] ? "" : p.committee, TIER_LABEL[p.tier]].filter(Boolean).join(" · "))}</span>
       <span class="tags">${s ? `<span class="tag green">Answered</span>` : p.gone ? `<span class="tag">No longer on the Board</span>` : `<span class="tag amber">Not answered</span>`}${by.length ? `<span class="tag blue">Chosen ${by.length}× · ${scoreOf(p.email)} pts</span>` : ""}${mu ? `<span class="tag gold">${mu} mutual</span>` : ""}</span>
     </button>`;
   }).join("");
@@ -194,7 +207,7 @@ function pickHtml(rank, email, sub, reason, mutualFlag) {
   const p = personOf(email) || { name: email, committee: "" };
   return `<div class="pick r${rank}"><span class="rk" aria-label="Rank ${rank}">${rank}</span>
     <div class="nm"><button type="button" data-go="${esc(norm(email))}">${esc(p.name)}</button> <small>${esc(sub || p.committee || "")}</small>${mutualFlag ? ` <span class="tag gold">Mutual</span>` : ""}</div>
-    <div class="why">${esc(reason)}</div></div>`;
+    ${reason ? `<div class="why">${esc(reason)}</div>` : `<div class="why none-yet" style="margin:0">No note</div>`}</div>`;
 }
 
 function renderDetail() {
@@ -206,11 +219,11 @@ function renderDetail() {
     <div class="detail-head">
       <button type="button" class="btn back" id="back">← All Board members</button>
       <h2>${esc(p.name)}</h2>
-      <div class="meta">${esc([p.role, p.committee].filter(Boolean).join(" · "))} · <a href="mailto:${esc(p.email)}">${esc(p.email)}</a></div>
+      <div class="meta">${esc([p.role, p.committee, TIER_LABEL[p.tier]].filter((v, i, a) => v && a.indexOf(v) === i).join(" · "))} · <a href="mailto:${esc(p.email)}">${esc(p.email)}</a></div>
       <div class="tags">${s ? `<span class="tag green">Answered ${esc(fmt(s.updatedAt))}</span>` : `<span class="tag amber">Not answered yet</span>`}<span class="tag blue">Chosen ${by.length}× · ${scoreOf(p.email)} pts</span></div>
     </div>
     <div class="answers">
-      <p class="section-label">Their top three</p>
+      <p class="section-label">Their top five</p>
       ${s ? `<div class="picks">${s.picks.map((x, i) => pickHtml(i + 1, x.email, x.committee, x.reason, mutualWith.has(norm(x.email)))).join("")}</div>` : `<p class="none-yet">${esc(p.name.split(" ")[0])} hasn't answered yet.</p>`}
       <p class="section-label">Who chose ${esc(p.name.split(" ")[0])}</p>
       ${by.length ? `<div class="picks">${by.map((c) => pickHtml(c.rank, c.by.email, `ranked them #${c.rank}`, c.reason, mutualWith.has(norm(c.by.email)))).join("")}</div>` : `<p class="none-yet">Nobody has chosen them yet.</p>`}
@@ -230,17 +243,17 @@ function render() { renderStats(); renderList(); renderDetail(); }
 $("list").addEventListener("click", (e) => { const b = e.target.closest(".row"); if (b) select(b.dataset.email); });
 $("detail").addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) select(b.dataset.go); });
 $("pairs").addEventListener("click", (e) => { const b = e.target.closest(".pair"); if (b) select(b.dataset.email); });
-["search", "f-show", "f-sort"].forEach((id) => $(id).addEventListener("input", renderList));
+["search", "f-show", "f-sort", "f-tier"].forEach((id) => $(id).addEventListener("input", renderList));
 
 let toastTimer;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.remove("hidden"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), 2600); }
 
 $("export").addEventListener("click", () => {
   const cell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const head = ["Name", "Committee", "Role", "Email", ...[1, 2, 3].flatMap((n) => [`Choice ${n}`, `Choice ${n} Reason`]), "Chosen By (count)", "Points", "Updated At"];
+  const head = ["Name", "Committee", "Role", "Level", "Email", ...[1, 2, 3, 4, 5].flatMap((n) => [`Choice ${n}`, `Choice ${n} Note`]), "Chosen By (count)", "Points", "Updated At"];
   const lines = [head.map(cell).join(","), ...state.roster.map((p) => {
     const s = subOf(p.email);
-    return [p.name, p.committee, p.role, p.email, ...[0, 1, 2].flatMap((i) => [s?.picks[i]?.name ?? "", s?.picks[i]?.reason ?? ""]), chosenBy(p.email).length, scoreOf(p.email), s?.updatedAt ?? ""].map(cell).join(",");
+    return [p.name, p.committee, p.role, TIER_LABEL[p.tier] ?? "", p.email, ...[0, 1, 2, 3, 4].flatMap((i) => [s?.picks[i]?.name ?? "", s?.picks[i]?.reason ?? ""]), chosenBy(p.email).length, scoreOf(p.email), s?.updatedAt ?? ""].map(cell).join(",");
   })];
   const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `resala-team-match-${state.year}.csv`;
@@ -263,14 +276,19 @@ function showSignInError(error) { const el = $("login-error"); el.textContent = 
 
 /* ?preview=1: a stand-in Board, nothing is read or saved. */
 function previewApi() {
-  const roster = [["Salma Adel", "Branding / Media", "Director"], ["Omar Nabil", "Branding / Media", "Head"], ["Nour Hassan", "HR", "Vice-Director"], ["Karim Fawzy", "HR", "Head"], ["Mariam Tarek", "Operations", "Director"], ["Hana Ibrahim", "Tech", "Director"]]
-    .map(([name, committee, role]) => ({ name, committee, role, email: name.split(" ")[0].toLowerCase() + "@aucegypt.edu" }));
+  const roster = [["Laila Mansour", "Presidential Team", "President", "presidential"], ["Ahmed Zaki", "Presidential Team", "Vice President", "presidential"],
+    ["Salma Adel", "Branding / Media", "Director", "upper"], ["Nour Hassan", "HR", "Vice-Director", "upper"], ["Mariam Tarek", "Operations", "Director", "upper"], ["Hana Ibrahim", "Tech", "Director", "upper"],
+    ["Omar Nabil", "Branding / Media", "Head", "high"], ["Karim Fawzy", "HR", "Head", "high"]]
+    .map(([name, committee, role, tier]) => ({ name, committee, role, tier, email: name.split(" ")[0].toLowerCase() + "@aucegypt.edu" }));
   const R = (n) => roster.find((p) => p.name.startsWith(n));
   const sub = (who, ...picks) => ({ academicYear: "2026-2027", email: R(who).email, name: R(who).name, committee: R(who).committee, role: R(who).role, updatedAt: "2026-12-05T10:00:00Z",
-    picks: picks.map((n) => ({ email: R(n).email, name: R(n).name, committee: R(n).committee, reason: `Sample reason why ${R(n).name.split(" ")[0]} is easy to work with.` })) });
-  const submissions = [sub("Salma", "Omar", "Mariam", "Hana"), sub("Omar", "Salma", "Karim", "Nour"), sub("Mariam", "Hana", "Salma", "Nour"), sub("Hana", "Mariam", "Omar", "Karim")];
-  return { ok: true, viewer: { email: "Preview · nothing is saved" }, currentYear: "2026-2027", roster, submissions,
-    mutual: [{ a: R("Omar").email, b: R("Salma").email, rankAB: 1, rankBA: 1 }, { a: R("Hana").email, b: R("Mariam").email, rankAB: 1, rankBA: 1 }, { a: R("Mariam").email, b: R("Salma").email, rankAB: 2, rankBA: 2 }] };
+    picks: picks.map((n, i) => ({ email: R(n).email, name: R(n).name, committee: R(n).committee, reason: i === 2 ? "" : `Sample note on why ${R(n).name.split(" ")[0]} is easy to work with.` })) });
+  const submissions = [sub("Salma", "Omar", "Mariam", "Hana", "Laila", "Nour"), sub("Omar", "Salma", "Karim", "Nour", "Ahmed", "Hana"), sub("Mariam", "Hana", "Salma", "Nour", "Laila", "Karim"),
+    sub("Hana", "Mariam", "Omar", "Karim", "Salma", "Ahmed"), sub("Laila", "Ahmed", "Mariam", "Salma", "Hana", "Nour")];
+  const mutual = [];
+  submissions.forEach((s) => s.picks.forEach((p, i) => { const back = submissions.find((x) => x.email === p.email)?.picks.findIndex((q) => q.email === s.email); if (back >= 0 && s.email < p.email) mutual.push({ a: s.email, b: p.email, rankAB: i + 1, rankBA: back + 1 }); }));
+  mutual.sort((x, y) => x.rankAB + x.rankBA - (y.rankAB + y.rankBA));
+  return { ok: true, viewer: { email: "Preview · nothing is saved" }, currentYear: "2026-2027", roster, submissions, mutual };
 }
 
 if (isPreview) {

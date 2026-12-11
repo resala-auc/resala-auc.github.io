@@ -40,7 +40,7 @@ import {
   ReportError, ROLE_QUESTIONS, rowFromReport, validateReport, type StoredReport
 } from "./event-reports.ts";
 import {
-  boardRoster, matchKey, MatchError, mutualMatches, PICKS, REASON_MAX, rowFromSubmission, submissionFromRow,
+  boardRoster, matchKey, MatchError, mutualMatches, PICKS, REASON_MAX, rowFromSubmission, submissionFromRow, SUBMITTED_AT_COLUMN as MATCH_SUBMITTED_AT_COLUMN, TIERS,
   TEAM_MATCH_HEADERS, validatePicks, type MatchSubmission
 } from "./team-match.ts";
 const requestIdentity = new AsyncLocalStorage<RequestIdentity>();
@@ -14804,7 +14804,7 @@ const EVENT_REPORTS_VIEWER_EMAILS = viewerList("EVENT_REPORTS_VIEWER_EMAILS");
 /* Who rates whom is the most sensitive answer the Board gives: its own list. */
 const TEAM_MATCH_VIEWER_EMAILS = viewerList("TEAM_MATCH_VIEWER_EMAILS");
 
-/* ---------- Team Match: each Board member's top three to work with ---------- */
+/* ---------- Team Match: each Board member's top five to work with ---------- */
 const TEAM_MATCH_SHEET_NAME = "Team Match";
 
 async function readTeamMatchRows(token: string): Promise<string[][]> {
@@ -14821,7 +14821,7 @@ async function teamMatchCaller(token: string) {
   const roster = boardRoster((await loadHierarchy(token, true)).entries);
   const me = roster.find((p) => p.email === email);
   if (!me) {
-    throw new MatchError("This form is for Board members (Directors, Vice-Directors and Heads). Your account isn't on the Board list. Sign in with your AUC account, or ask HR to add you.");
+    throw new MatchError("This form is for Board members (the Presidential Team, Directors, Vice-Directors and Heads). Your account isn't on the Board list. Sign in with your AUC account, or ask HR to add you.");
   }
   return { me, roster };
 }
@@ -14831,7 +14831,7 @@ async function loadTeamMatchForm(token: string) {
   const year = academicYear(new Date());
   const mine = (await readTeamMatchRows(token)).map(submissionFromRow).find((s) => s.key === matchKey(year, me.email));
   return {
-    me, academicYear: year, picksAllowed: PICKS, reasonMax: REASON_MAX,
+    me, academicYear: year, picksAllowed: PICKS, reasonMax: REASON_MAX, tiers: TIERS,
     roster: roster.filter((p) => p.email !== me.email),
     submission: mine ?? null
   };
@@ -14847,7 +14847,7 @@ async function submitTeamMatch(token: string, input: unknown) {
   const now = new Date().toISOString();
   const submission: MatchSubmission = {
     key, academicYear: year, email: me.email, name: me.name, committee: me.committee, role: me.role, picks,
-    submittedAt: index >= 0 ? String(rows[index][18] ?? now) || now : now, updatedAt: now
+    submittedAt: index >= 0 ? String(rows[index][MATCH_SUBMITTED_AT_COLUMN] ?? now) || now : now, updatedAt: now
   };
   const row = rowFromSubmission(submission);
   const width = columnLetter(TEAM_MATCH_HEADERS.length);
@@ -14864,7 +14864,7 @@ async function loadTeamMatchDashboard(token: string) {
   const roster = boardRoster((await loadHierarchy(token, true)).entries);
   const submissions = (await readTeamMatchRows(token)).map(submissionFromRow).filter((s) => s.email);
   const year = academicYear(new Date());
-  return { currentYear: year, roster, submissions, mutual: mutualMatches(submissions.filter((s) => s.academicYear === year)) };
+  return { currentYear: year, picksAllowed: PICKS, tiers: TIERS, roster, submissions, mutual: mutualMatches(submissions.filter((s) => s.academicYear === year)) };
 }
 
 /** The signed-in caller must be on `allowed`; one check for every leadership dashboard. */
