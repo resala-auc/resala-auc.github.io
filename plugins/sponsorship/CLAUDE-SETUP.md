@@ -108,7 +108,7 @@ fails, see Troubleshooting.
 | Research on companies | `fact-sheet` | Every fact has a link; reused across events |
 | The event's pitch and outreach email | `general-pitch` | A Head approves; shows on the event page |
 | "I talked to <company>…" (paste notes or the chat) | `log-update` | Saved straight away, contacts removed |
-| A deck for one company | `personalized-deck` | Preview in the app; a Head approves; then **Make Google Slides** in the portal |
+| A deck for one company | `personalized-deck` | Preview in the app; a Head approves; then Claude builds the designed file and uploads it to the team's Drive |
 
 In Claude Code the skills are also slash commands (`/event-brief`, `/log-update`, …).
 In the app, just ask in plain words.

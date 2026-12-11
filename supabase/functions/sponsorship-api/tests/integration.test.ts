@@ -7,6 +7,7 @@ import { approveDraft, rejectDraft } from "../lib/approvals.ts";
 import { type Caller, createSessionToken } from "../lib/auth.ts";
 import { connect } from "../lib/db.ts";
 import { handle, makeDeck } from "../lib/portal.ts";
+import { receiveDeckUpload } from "../lib/deckupload.ts";
 import { buildMirror, loadMirror } from "../lib/sheet.ts";
 
 const DB_URL = Deno.env.get("SPONSORSHIP_TEST_DB_URL") ?? "";
@@ -116,7 +117,7 @@ Deno.test({ name: "MCP: auth, kill switch, tools list", ...opts, fn: async () =>
   const token = await tokenFor(member);
   const list = await mcp(token, "tools/list");
   const names = list.body.result.tools.map((t: { name: string }) => t.name).sort();
-  assertEquals(names, ["get_event", "get_fact_sheet", "get_latest_draft", "get_prospect", "list_companies", "list_events", "save_event_brief",
+  assertEquals(names, ["get_deck_upload_link", "get_event", "get_fact_sheet", "get_latest_draft", "get_prospect", "list_companies", "list_events", "save_event_brief",
     "save_fact_sheet", "save_general_pitch", "save_personalized_deck", "save_prospect_angle", "save_prospect_list", "save_sponsorship_packages", "save_update", "whoami"]);
   assertEquals((await tool(token, "whoami")).value.role, "member");
 
@@ -714,6 +715,91 @@ Deno.test({ name: "Packages: draft, review, package fit, deck floor; 60-prospect
   assert(pipe.body.prospects.some((p: { package_fit: string }) => p.package_fit === "Title partner"));
   const mirror = await loadMirror(sql);
   assert(mirror.Pipeline.some((row) => row[mirror.Pipeline[1].indexOf("Package")] === "In-kind: rice"));
+}});
+
+Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opts, fn: async () => {
+  await wipe();
+  const token = await tokenFor(member);
+  const saved = await tool(token, "save_event_brief", { brief });
+  const slug = saved.value.event_slug;
+  await approveDraft(sql, head, saved.value.draft_id, {}, 90);
+  const list = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [prospect("Banque Misr", "banquemisr.com"), prospect("CIB", "cibeg.com")] } });
+  await approveDraft(sql, head, list.value.draft_id, {}, 90);
+  const deck = {
+    company: "Banque Misr", title: "With Banque Misr", why_you: "You fund Ramadan giving.",
+    their_priorities: [{ priority: "Impact", how_we_meet_it: "Packs" }], concerns_answered: [],
+    package: { name: "Partner", amount_egp: 420000, in_kind: [], benefits: ["Logo"] },
+    proof_points: [], next_step: "Meet", source_urls: [],
+  };
+
+  // Only for an approved deck.
+  const none = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
+  assert(none.isError && none.text.includes("no approved deck"), none.text);
+  const d1 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck });
+  await approveDraft(sql, head, d1.value.draft_id, {}, 90);
+
+  // Viewers can't; the deck's author can (they don't own the prospect).
+  const viewerLink = await tool(await tokenFor(viewer), "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
+  assert(viewerLink.isError, viewerLink.text);
+  const link = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
+  assert(!link.isError, link.text);
+  assertStringIncludes(link.value.upload_url, "/sponsorship-api/deck-upload/rdu_");
+  const secret = link.value.upload_url.split("/deck-upload/")[1];
+  const [{ token_hash }] = await sql`select token_hash from sp_deck_uploads`;
+  assert(!token_hash.includes(secret), "the link's secret is stored hashed");
+
+  const pptx = new Uint8Array([...new TextEncoder().encode("PK\x03\x04"), ...new Uint8Array(200)]);
+  pptx.set([0x50, 0x4b, 0x03, 0x04], 0);
+  pptx.set(new TextEncoder().encode("ppt/presentation.xml"), 50);
+  const put = (body: Uint8Array, path = link.value.upload_url) =>
+    serve(new Request(path, { method: "PUT", body: new Blob([body as Uint8Array<ArrayBuffer>]) })).then(async (r) => ({ status: r.status, body: await r.json() }));
+
+  // Not a PowerPoint: refused, and the link still works.
+  const bad = await put(new TextEncoder().encode("hello, not a deck at all".repeat(10)));
+  assertEquals(bad.status, 400);
+  assertStringIncludes(bad.body.error, ".pptx");
+  // No Drive folder configured: refused with what to do, link released for a retry.
+  Deno.env.delete("SPONSORSHIP_DECK_FOLDER_ID");
+  const noFolder = await put(pptx);
+  assertEquals(noFolder.status, 400);
+  assertStringIncludes(noFolder.body.error, "SPONSORSHIP_DECK_FOLDER_ID");
+  // Google failing: link released too.
+  await assertRejects(() => receiveDeckUpload(sql, secret, pptx, () => Promise.reject(new Error("Google 500"))), Error, "Google 500");
+
+  let uploads = 0;
+  const fake = (bytes: Uint8Array, name: string, format: string) => {
+    uploads++;
+    assertEquals(bytes.length, pptx.length);
+    assertEquals(name, "Banque Misr × Resala AUC: Ramadan Packs 2027");
+    assertEquals(format, "slides");
+    return Promise.resolve("https://docs.google.com/presentation/d/up1/edit");
+  };
+  const done = await receiveDeckUpload(sql, secret, pptx, fake);
+  assertEquals(done.deck_url, "https://docs.google.com/presentation/d/up1/edit");
+  const [row] = await sql`select deck_url, deck_made_at from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
+  assertEquals(row.deck_url, done.deck_url);
+  assert(row.deck_made_at);
+  // Single use.
+  await assertRejects(() => receiveDeckUpload(sql, secret, pptx, fake), Error, "already used or has expired");
+  assertEquals(uploads, 1);
+  // Made-up and expired links.
+  await assertRejects(() => receiveDeckUpload(sql, "rdu_madeup", pptx, fake), Error, "already used or has expired");
+  const old = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com", format: "pptx" });
+  await sql`update sp_deck_uploads set expires_at = now() - interval '1 minute' where used_at is null`;
+  await assertRejects(() => receiveDeckUpload(sql, old.value.upload_url.split("/deck-upload/")[1], pptx, fake), Error, "expired");
+
+  // A newer deck approved after the link was made: refused, and the old link stays dead.
+  const fresh = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
+  const d2 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 2" } });
+  await approveDraft(sql, head, d2.value.draft_id, {}, 90);
+  const freshSecret = fresh.value.upload_url.split("/deck-upload/")[1];
+  await assertRejects(() => receiveDeckUpload(sql, freshSecret, pptx, fake), Error, "newer version");
+  await assertRejects(() => receiveDeckUpload(sql, freshSecret, pptx, fake), Error, "already used");
+  assertEquals(uploads, 1);
+
+  // The portal and the Sheet copy show the uploaded deck.
+  const pipe = await portal(head, "pipeline", { event_slug: slug });
+  assert(pipe.status === 200, JSON.stringify(pipe.body));
 }});
 
 Deno.test("buildMirror only has whitelisted columns", () => {

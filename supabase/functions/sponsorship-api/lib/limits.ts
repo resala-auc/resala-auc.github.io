@@ -12,7 +12,7 @@ export class RateLimited extends InputError {}
 type Window = "minute" | "hour" | "day";
 type Rule = { per: Window; max: number; message: string };
 
-export const LIMITS: Record<"save" | "read" | "signin" | "oauth" | "oauth_register_all", Rule[]> = {
+export const LIMITS: Record<"save" | "read" | "signin" | "oauth" | "oauth_register_all" | "upload", Rule[]> = {
   save: [
     { per: "minute", max: 30, message: "That's 30 saves in a minute, the most allowed. Wait a minute, then try again." },
     { per: "day", max: 300, message: "That's 300 saves today, the most allowed in a day. Try again tomorrow; if this is real work, tell the President." },
@@ -30,6 +30,10 @@ export const LIMITS: Record<"save" | "read" | "signin" | "oauth" | "oauth_regist
   ],
   oauth_register_all: [
     { per: "hour", max: 200, message: "Too many new connections right now. Try again later." },
+  ],
+  // Deck file uploads, per IP (each also needs a one-time link).
+  upload: [
+    { per: "minute", max: 20, message: "Too many uploads in a minute. Wait a minute, then try again." },
   ],
 };
 

@@ -475,7 +475,7 @@ function deckSection(p, canMake) {
   if (!p.deck) return html`<p><strong>Deck</strong>: <span class="small muted">none yet (write one with <code>/personalized-deck</code> in Claude)</span></p>`;
   return html`
     <div class="deck-box">
-      <p><strong>Deck</strong>: ${p.deck_url ? html`<a href="${safeUrl(p.deck_url)}" target="_blank" rel="noopener noreferrer">Open in Google Slides</a> <span class="small muted">made ${day(p.deck_made_at)}</span>` : html`<span class="small muted">approved, not made yet</span>`}</p>
+      <p><strong>Deck</strong>: ${p.deck_url ? html`<a href="${safeUrl(p.deck_url)}" target="_blank" rel="noopener noreferrer">Open in Google Slides</a> <span class="small muted">made ${day(p.deck_made_at)}</span>` : html`<span class="small muted">approved, no file yet. Ask Claude to “build the deck file for ${p.company}”, or use the button for a simple version.</span>`}</p>
       <details class="small"><summary>What the deck says</summary>${deckBody(p.deck)}</details>
       ${canMake ? html`<div class="row-actions">
         ${p.deck_url

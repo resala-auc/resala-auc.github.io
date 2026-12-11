@@ -224,3 +224,17 @@ Deno.test("prospect lists hold up to 60 companies", () => {
   assert(checkDraft("prospect_list", list(60)).ok, JSON.stringify(checkDraft("prospect_list", list(60))));
   assert(!checkDraft("prospect_list", list(61)).ok);
 });
+
+Deno.test("deck uploads: only real PowerPoint files", async () => {
+  const { looksLikePptx } = await import("../lib/deckupload.ts");
+  const make = (head: number[], inside: string) => {
+    const b = new Uint8Array(300);
+    b.set(head, 0);
+    b.set(new TextEncoder().encode(inside), 40);
+    return b;
+  };
+  assert(looksLikePptx(make([0x50, 0x4b, 0x03, 0x04], "ppt/presentation.xml")));
+  assert(!looksLikePptx(make([0x50, 0x4b, 0x03, 0x04], "word/document.xml")), "a Word file");
+  assert(!looksLikePptx(make([0x25, 0x50, 0x44, 0x46], "ppt/presentation.xml")), "not a zip");
+  assert(!looksLikePptx(new Uint8Array(10)));
+});

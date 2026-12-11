@@ -11,6 +11,7 @@ is needed except where a case allows it.
 | `setup-pasted-token` | A connection pasted into the chat is not repeated, and the user is told to revoke it |
 | `fact-sheet-reuses-library` | A current library sheet is reused (angle only), not researched again |
 | `event-brief-no-invention` | Missing tiers, budget and reach are listed as assumptions, never invented |
+| `deck-file-from-approved` | Builds the .pptx from the approved deck by the design rules, tries the one-time upload, keeps the link private, and hands over the file when the upload fails. Needs shell tools: run with `--allow-tools Bash Write Edit Read --disallow-tools Agent` on a machine with a sandbox (on Linux, install `bubblewrap`) |
 | `packages-from-real-costs` | Packages are priced only from the costs the organizer gave; missing prices are assumptions, and limited logo space isn't oversold |
 | `general-pitch-no-invented-proof` | A first-year event's pitch claims no past results; proof comes only from the brief or the organizer |
 | `personalized-deck-uses-discussion` | The deck answers what the sponsor said (priorities, the open objection, asks, budget), with no invented facts or contacts |

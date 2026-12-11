@@ -311,3 +311,37 @@ export async function buildDeck(deck: Row, event: Row, folderId = deckFolder()):
   await google(token, `${slidesApi}:batchUpdate`, { requests });
   return `https://docs.google.com/presentation/d/${id}/edit`;
 }
+
+export type DeckFormat = "slides" | "pptx";
+export const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+/**
+ * Puts a deck file Claude built into the deck folder and returns its link.
+ * "slides" converts it to Google Slides (editable by the team); "pptx" keeps the file as is.
+ */
+export async function uploadDeckFile(bytes: Uint8Array, name: string, format: DeckFormat, folderId = deckFolder()): Promise<string> {
+  if (!folderId) {
+    throw new InputError("Deck uploads aren't set up yet: the President needs to set SPONSORSHIP_DECK_FOLDER_ID (see the plugin README).");
+  }
+  const token = await googleAccessToken(["https://www.googleapis.com/auth/drive"]);
+  // Resumable upload: one call for the details, one for the bytes (no 5 MB cap).
+  const start = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,webViewLink", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": PPTX_TYPE },
+    body: JSON.stringify({
+      name: name.slice(0, 200), parents: [folderId],
+      mimeType: format === "slides" ? "application/vnd.google-apps.presentation" : PPTX_TYPE,
+    }),
+  });
+  if (!start.ok) throw explain(start.status, await start.text());
+  await start.body?.cancel();
+  const session = start.headers.get("location");
+  if (!session) throw new Error("Google didn't return an upload address.");
+  const put = await fetch(session, { method: "PUT", headers: { "Content-Type": PPTX_TYPE }, body: new Blob([bytes as Uint8Array<ArrayBuffer>]) });
+  const text = await put.text();
+  if (!put.ok) throw explain(put.status, text);
+  const file = JSON.parse(text);
+  return format === "slides"
+    ? `https://docs.google.com/presentation/d/${encodeURIComponent(file.id)}/edit`
+    : String(file.webViewLink ?? `https://drive.google.com/file/d/${encodeURIComponent(file.id)}/view`);
+}

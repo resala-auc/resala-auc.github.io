@@ -2,6 +2,7 @@
 import { AuthError, bearer, verifySessionToken } from "./auth.ts";
 import { callerByEmail, callerByToken, db } from "./db.ts";
 import { clientIp, hit, pruneLimits, RateLimited } from "./limits.ts";
+import { MAX_DECK_BYTES, pruneDeckUploads, receiveDeckUpload } from "./deckupload.ts";
 import { mcpHandler } from "./mcp.ts";
 import * as oauth from "./oauth.ts";
 import { handle, signin } from "./portal.ts";
@@ -14,7 +15,7 @@ const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, content-type, accept, mcp-protocol-version, mcp-session-id, x-cron-secret",
   "Access-Control-Expose-Headers": "www-authenticate, mcp-session-id",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
 };
 
 function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
@@ -52,7 +53,7 @@ async function handleMcp(request: Request): Promise<Response> {
     );
   }
   const response = await mcpHandler.fetch(request, {
-    authInfo: { token, clientId: caller.email, scopes: [caller.role], extra: { caller } },
+    authInfo: { token, clientId: caller.email, scopes: [caller.role], extra: { caller, base: oauth.publicBase(request) } },
   });
   const headers = new Headers(response.headers);
   for (const [k, v] of Object.entries(CORS)) headers.set(k, v);
@@ -80,6 +81,32 @@ async function handlePortal(request: Request): Promise<Response> {
   const caller = email ? await callerByEmail(sql, email, "portal") : null;
   if (!caller) return json({ error: "Sign in again.", signin: true }, 401);
   return json(await handle(sql, caller, action, body, { base: oauth.publicBase(request), sessionSecret: env("SPONSORSHIP_SESSION_SECRET") }));
+}
+
+/** Reads a body up to a size, without trusting Content-Length. Null if it's bigger. */
+async function readCapped(request: Request, max: number): Promise<Uint8Array | null> {
+  if (!request.body) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request.body) {
+    size += chunk.length;
+    if (size > max) return null;
+    chunks.push(chunk);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+/** A deck file Claude built, sent to a one-time link (see deckupload.ts). */
+async function handleDeckUpload(request: Request, token: string): Promise<Response> {
+  if (request.method !== "PUT" && request.method !== "POST") return json({ error: "Send the file with PUT." }, 405);
+  const sql = db();
+  await hit(sql, "upload", clientIp(request));
+  const bytes = await readCapped(request, MAX_DECK_BYTES);
+  if (!bytes) return json({ error: `The file is over ${MAX_DECK_BYTES / 1024 / 1024} MB. Use smaller images.` }, 413);
+  return json(await receiveDeckUpload(sql, token, bytes));
 }
 
 /** The Claude app's sign-in steps. Errors use OAuth's {error, error_description} shape. */
@@ -129,6 +156,7 @@ async function handleCron(request: Request): Promise<Response> {
   }
   await pruneLimits(db());
   await oauth.pruneOAuth(db());
+  await pruneDeckUploads(db());
   return json(await exportMirror(db(), "nightly"));
 }
 
@@ -137,11 +165,12 @@ export async function serve(request: Request): Promise<Response> {
   if (env("SPONSORSHIP_API_DISABLED") === "true") {
     return json({ error: "The sponsorship system is switched off for maintenance. Try again later." }, 503);
   }
-  const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > MAX_BODY_BYTES) return json({ error: "That request is too large." }, 413);
-
   const path = route(new URL(request.url));
+  const upload = path.match(/^\/deck-upload\/([^/]+)$/);
+  const length = Number(request.headers.get("content-length") ?? 0);
+  if (length > (upload ? MAX_DECK_BYTES : MAX_BODY_BYTES)) return json({ error: "That request is too large." }, 413);
   try {
+    if (upload) return await handleDeckUpload(request, decodeURIComponent(upload[1]));
     if (path === "/health") return json({ ok: true });
     // Public: the portal needs the Google client id to draw the sign-in button.
     if (path === "/config") return json({ googleClientId: env("GOOGLE_SIGNIN_CLIENT_ID") });

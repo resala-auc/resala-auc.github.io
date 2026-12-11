@@ -16,14 +16,14 @@ https://resala-auc.github.io/sponsorship/
 | `/fact-sheet` | Writes a fully sourced fact sheet on each approved company, plus the angle for this event. Reuses the shared library when a sheet is still current |
 | `/general-pitch` | Writes the event's pitch (the story, what sponsors get, proof) and a first-contact email |
 | `/log-update` | Logs a call, meeting or WhatsApp chat with a sponsor: what they care about, their objections and asks, and the next step (contact details are never saved) |
-| `/personalized-deck` | Writes a deck for one company from the pitch, its fact sheet and what it said in discussions, with a visual preview in the Claude app. After approval, the portal makes it into Google Slides |
+| `/personalized-deck` | Writes a deck for one company from the pitch, its fact sheet and what it said in discussions, with a visual preview in the Claude app. After approval, Claude builds the designed PowerPoint and uploads it to the team's Drive (as Google Slides) |
 
 How it flows: `/event-brief` → Head approves → `/sponsorship-packages` → Head
 approves → `/prospect-list` → Head approves (unticks weak ones) → `/fact-sheet` →
 Head checks sources and approves → (optional) `/sponsorship-packages` again to
 review the packages against the research → `/general-pitch` → Head approves → the team reaches out and logs each conversation
-with `/log-update` → `/personalized-deck` → Head approves → **Make Google Slides** on
-the prospect → send it, and log it (`deck_sent`).
+with `/log-update` → `/personalized-deck` → Head approves → Claude builds the deck file
+and uploads it ("build the deck file for <company>") → send it, and log it (`deck_sent`).
 
 ## Two ways to connect
 
@@ -135,7 +135,8 @@ security on with no policies; only the function can read them), plus Phase 2's
 `20261202000000_sponsorship_limits.sql` (usage counters, conversation dates) and
 `20261202000100_sponsorship_app_connect.sql` (Claude app connections), and Phase 3's
 `20261203000000_sponsorship_pitch_deck.sql` (general pitch, discussion details, decks), and
-`20261211000000_sponsorship_packages.sql` (packages, the package each prospect fits).
+`20261211000000_sponsorship_packages.sql` (packages, the package each prospect fits), and
+`20261212000000_sponsorship_deck_upload.sql` (one-time deck upload links).
 Google sign-in, sessions and the service-account login live in
 `supabase/functions/_shared/google-auth.ts`, shared with the `submit` function;
 `_shared/shared.test.ts` pins them to submit's original behaviour.
@@ -152,10 +153,22 @@ Claude Code `http://localhost/callback`. App connections are `sp_tokens` rows wi
 minute, 5 new events a day; per IP 60 sign-ins and 30 connection requests a minute.
 Counters live in `sp_rate`; the nightly job prunes them.
 
-**Google Slides decks** (`lib/slides.ts`). "Make Google Slides" on a prospect makes
-its approved deck into a Slides file, as the service account, in a folder on a
-**Shared Drive** (a service account has no Drive storage of its own, so a folder in
-someone's My Drive fails). Setup, once:
+**Deck files** (`lib/deckupload.ts`). After a Head approves a deck, Claude builds a
+designed `.pptx` by the skill's Design rules, asks `get_deck_upload_link` for a
+one-time link (10 minutes, one approved deck, only the owner, the deck's author or a
+Head), and PUTs the file there. The server checks it's a PowerPoint (15 MB max),
+puts it in the deck folder as the service account (converted to Google Slides, or
+kept as .pptx), and saves the link on the prospect. The link's secret is stored
+hashed and works once; a newer approved deck makes old links fail. In the Claude
+app, code execution must be allowed to reach `upnmxdgqdkvgzfwqaicb.supabase.co`
+(Settings → Capabilities); otherwise Claude hands over the file to drag into Drive.
+Claude Code needs nothing extra (LibreOffice and the fonts Bebas Neue and Montserrat
+make Claude's visual check of each slide better).
+
+**Google Slides decks** (`lib/slides.ts`), the backup: "Make Google Slides" on a
+prospect draws its approved deck in a plainer fixed layout. Both use a folder on a
+**Shared Drive** as the service account (it has no Drive storage of its own, so a
+folder in someone's My Drive fails). Setup, once:
 1. In the Google Cloud project of the service account, enable the **Google Slides
    API** (and the Google Drive API, if it isn't on yet).
 2. Make a Shared Drive (or use the club's), add a folder for decks, and add the
@@ -163,7 +176,9 @@ someone's My Drive fails). Setup, once:
    through the Shared Drive.
 3. `supabase secrets set SPONSORSHIP_DECK_FOLDER_ID=<the folder's id, from its URL>`
 
-**How decks look.** Every deck is drawn in the Resala AUC brand (`The brand System/`):
+**How decks look.** Decks Claude builds follow the Design rules in the
+personalized-deck skill (navy and gold, Bebas Neue and Montserrat, from the Back to
+School × Arrw proposal). The backup button's decks are drawn in the Resala AUC brand (`The brand System/`):
 deep blue `#27328a` titles, orange `#ff9933` accents, Fredoka One / Roboto Slab /
 Noto Sans, and the round logo on every slide (served from
 `/sponsorship/resala-logo.png` on the site). If someone shares an event's flyer or

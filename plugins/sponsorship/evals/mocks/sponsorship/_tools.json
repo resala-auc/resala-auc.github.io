@@ -1178,7 +1178,7 @@
   {
    "name": "save_personalized_deck",
    "title": "Save a personalized deck",
-   "description": "Save the deck content written for one approved prospect, as a draft for a Head to approve. After approval, the owner or a Head makes it into Google Slides from the portal. Saving again replaces the earlier pending deck.",
+   "description": "Save the deck content written for one approved prospect, as a draft for a Head to approve. After approval, build the deck file from the approved version and upload it with get_deck_upload_link. Saving again replaces the earlier pending deck.",
    "inputSchema": {
     "type": "object",
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1404,6 +1404,48 @@
      "event_slug",
      "domain",
      "deck"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "get_deck_upload_link",
+   "title": "Get a link to upload a deck file",
+   "description": "For a prospect whose deck a Head approved: a one-time link (10 minutes) to upload the .pptx file you built from the approved deck. The file goes to the team's Shared Drive (as Google Slides, or kept as .pptx) and its link is saved on the prospect. Send the file with PUT as the request body. Only the prospect's owner, the deck's author or a Head can upload.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "The company's library key, e.g. \"banquemisr.com\" or \"nestle.com-egypt\"."
+     },
+     "format": {
+      "default": "slides",
+      "description": "\"slides\" converts it to Google Slides so the team can edit it (default); \"pptx\" keeps the PowerPoint file.",
+      "type": "string",
+      "enum": [
+       "slides",
+       "pptx"
+      ]
+     }
+    },
+    "required": [
+     "event_slug",
+     "domain"
     ]
    },
    "annotations": {
