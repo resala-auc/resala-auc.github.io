@@ -71,6 +71,96 @@
     "subject": "Ramadan Packs 2027 with [Company]",
     "body": "Dear [contact's name], ..."
    }
+  },
+  "packages": {
+   "mode": "draft",
+   "basis": {
+    "total_ask_egp": 3360000,
+    "unit_costs": [
+     {
+      "item": "one Ramadan pack",
+      "cost_egp": 420,
+      "source": "event brief"
+     }
+    ]
+   },
+   "packages": [
+    {
+     "name": "Lead partner",
+     "kind": "money",
+     "amount_egp": 1000000,
+     "slots": 1,
+     "for_sponsor_types": [
+      "banks",
+      "telecoms"
+     ],
+     "benefits": [
+      {
+       "text": "Logo on every pack",
+       "needs_confirmation": false
+      },
+      {
+       "text": "Employee packing day",
+       "needs_confirmation": false
+      }
+     ],
+     "in_kind": [],
+     "why_this_price": "About 2,400 packs x EGP 420"
+    },
+    {
+     "name": "Partner",
+     "kind": "money",
+     "amount_egp": 420000,
+     "floor_egp": 400000,
+     "slots": 4,
+     "for_sponsor_types": [
+      "banks",
+      "FMCG"
+     ],
+     "benefits": [
+      {
+       "text": "Logo on 1,000 packs",
+       "needs_confirmation": false
+      },
+      {
+       "text": "Thanks post on 46 clubs' pages",
+       "needs_confirmation": false
+      },
+      {
+       "text": "Photo report after distribution",
+       "needs_confirmation": false
+      }
+     ],
+     "in_kind": [],
+     "why_this_price": "1,000 packs x EGP 420"
+    },
+    {
+     "name": "In-kind: food",
+     "kind": "in_kind",
+     "slots": 3,
+     "in_kind": [
+      {
+       "item": "rice",
+       "quantity": "8 tons"
+      }
+     ],
+     "for_sponsor_types": [
+      "food producers"
+     ],
+     "benefits": [
+      {
+       "text": "Thanks post",
+       "needs_confirmation": false
+      }
+     ],
+     "why_this_price": "Rice for all packs"
+    }
+   ],
+   "covers_ask": "1,000,000 + 4 x 420,000 = 2,680,000, plus in kind",
+   "rules": [
+    "One bank only"
+   ],
+   "assumptions": []
   }
  },
  "prospect": {
@@ -87,7 +177,8 @@
   "owner_email": "member@aucegypt.edu",
   "last_contact": "2026-11-28",
   "deck": null,
-  "deck_made": false
+  "deck_made": false,
+  "package_fit": "Partner"
  },
  "fact_sheet": {
   "name": "Banque Misr",

@@ -19,10 +19,10 @@ const SESSION_KEY = "resala-sponsorship-session";
 try { localStorage.removeItem(SESSION_KEY); } catch {} // left over from the first version
 const STAGES = ["approved", "contacted", "in_discussion", "deck_sent", "won", "lost"];
 const STAGE_LABEL = { approved: "Approved", contacted: "Contacted", in_discussion: "In discussion", deck_sent: "Deck sent", won: "Won", lost: "Lost" };
-const KIND_LABEL = { event_brief: "Event brief", prospect_list: "Prospect list", fact_sheet: "Fact sheet", prospect_angle: "Angle", general_pitch: "General pitch", personalized_deck: "Deck" };
+const KIND_LABEL = { event_brief: "Event brief", prospect_list: "Prospect list", fact_sheet: "Fact sheet", prospect_angle: "Angle", general_pitch: "General pitch", personalized_deck: "Deck", sponsorship_packages: "Packages" };
 const RANK = { viewer: 0, member: 1, head: 2, admin: 3 };
 // Skills offered as downloads for the Claude app (built into skills/*.zip).
-const SKILLS = ["event-brief", "prospect-list", "fact-sheet", "log-update", "general-pitch", "personalized-deck"];
+const SKILLS = ["event-brief", "sponsorship-packages", "prospect-list", "fact-sheet", "general-pitch", "log-update", "personalized-deck"];
 
 /* ---------- Safe HTML: everything interpolated is escaped unless it is already Safe ---------- */
 class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -204,6 +204,31 @@ function themeLine(t, label = "Design") {
   return html`<p class="small"><strong>${label}</strong>: ${swatch(t.primary)}${swatch(t.secondary)}${swatch(t.accent)} ${t.name ?? ""}${t.source ? html` <span class="muted">(from ${t.source})</span>` : ""}<br><span class="muted">Decks blend these colors with Resala's brand.</span></p>`;
 }
 
+const egp = (n) => n || n === 0 ? `EGP ${Number(n).toLocaleString("en")}` : "";
+const KIND_NAME = { money: "Money", in_kind: "In kind", mixed: "Money + in kind" };
+
+function packagesBody(p) {
+  return html`
+    ${p.mode === "review" && p.changes?.length ? html`<p class="notice"><strong>Review of the approved packages.</strong> Changes:</p>
+      <ul>${p.changes.map((c) => html`<li><strong>${c.change}</strong>: ${c.reason} ${c.source_urls.map((u, n) => html`${link(u, `source ${n + 1}`)} `)}</li>`)}</ul>` : ""}
+    <div class="small grid-form">
+      <div><strong>Ask</strong><br>${egp(p.basis.total_ask_egp) || "—"}</div>
+      <div><strong>Costs used</strong><br>${p.basis.unit_costs.length ? p.basis.unit_costs.map((u) => html`${u.item}: ${egp(u.cost_egp)} <span class="muted">(${u.source})</span><br>`) : "—"}</div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Package</th><th>Gives</th><th>Slots</th><th>For</th><th>They get</th></tr></thead>
+      <tbody>${p.packages.map((k) => html`<tr>
+        <td><strong>${k.name}</strong><br><span class="chip">${KIND_NAME[k.kind] ?? k.kind}</span></td>
+        <td>${k.amount_egp !== undefined ? html`${egp(k.amount_egp)}<br>` : ""}${k.in_kind.map((i) => html`${i.quantity} ${i.item}${i.value_egp ? ` (${egp(i.value_egp)})` : ""}<br>`)}${k.floor_egp !== undefined ? html`<span class="small muted">lowest: ${egp(k.floor_egp)}</span>` : ""}</td>
+        <td>${k.slots}</td>
+        <td class="small">${k.for_sponsor_types.join(", ")}</td>
+        <td class="small"><ul>${k.benefits.map((b) => html`<li>${b.text}${b.needs_confirmation ? html` <span class="chip gold">confirm</span>` : ""}</li>`)}</ul><span class="muted">${k.why_this_price}</span></td></tr>`)}</tbody>
+    </table></div>
+    <p><strong>Covers the ask</strong>: ${p.covers_ask}</p>
+    ${p.rules.length ? html`<p><strong>Rules</strong></p><ul>${p.rules.map((t) => html`<li>${t}</li>`)}</ul>` : ""}
+    ${p.assumptions.length ? html`<p><strong>Claude assumed</strong></p><ul>${p.assumptions.map((t) => html`<li>${t}</li>`)}</ul>` : ""}`;
+}
+
 function pitchBody(p) {
   return html`
     <p><strong>${p.headline}</strong></p>
@@ -224,7 +249,7 @@ function deckBody(p) {
     <p><strong>${p.title}</strong></p>
     <p><strong>Why ${p.company}</strong><br>${p.why_you}</p>
     <p><strong>What matters to them</strong></p><ul>${p.their_priorities.map((x) => html`<li><strong>${x.priority}</strong>: ${x.how_we_meet_it}</li>`)}</ul>
-    <p><strong>Offer: ${pkg.name}</strong>${pkg.amount_egp ? ` (EGP ${Number(pkg.amount_egp).toLocaleString("en")})` : ""}${pkg.in_kind?.length ? html`<br><span class="small">In kind: ${pkg.in_kind.join(", ")}</span>` : ""}</p>
+    <p><strong>Offer: ${pkg.name}</strong>${pkg.based_on ? html` <span class="small muted">(adapted from “${pkg.based_on}”)</span>` : html` <span class="chip gold">custom package</span>`}${pkg.amount_egp ? ` (EGP ${Number(pkg.amount_egp).toLocaleString("en")})` : ""}${pkg.in_kind?.length ? html`<br><span class="small">In kind: ${pkg.in_kind.join(", ")}</span>` : ""}</p>
     <ul>${pkg.benefits.map((t) => html`<li>${t}</li>`)}</ul>
     ${p.proof_points?.length ? html`<p><strong>Proof</strong></p>${proof(p.proof_points)}` : ""}
     ${p.concerns_answered?.length ? html`<p><strong>Their concerns, answered</strong></p><ul>${p.concerns_answered.map((x) => html`<li><strong>${x.concern}</strong>: ${x.answer}</li>`)}</ul>` : ""}
@@ -260,7 +285,7 @@ function draftDetails(d) {
         <tbody>${p.prospects.map((x, i) => html`
           <tr>
             <td><input type="checkbox" checked data-keep="${i}" aria-label="Keep ${x.name}"></td>
-            <td><strong>${x.name}</strong><br><span class="small muted">${x.domain} · ${x.sector}</span>${x.previously_sponsored ? html`<br><span class="chip gold">Sponsored us before</span>` : ""}${d.archived_domains?.includes(x.domain) ? html`<br><span class="chip red">Archived: will be skipped</span>` : ""}</td>
+            <td><strong>${x.name}</strong><br><span class="small muted">${x.domain} · ${x.sector}</span>${x.previously_sponsored ? html`<br><span class="chip gold">Sponsored us before</span>` : ""}${x.package_fit ? html`<br><span class="chip">Fits: ${x.package_fit}</span>` : ""}${d.archived_domains?.includes(x.domain) ? html`<br><span class="chip red">Archived: will be skipped</span>` : ""}</td>
             <td>${x.fit_score}/5</td>
             <td>${x.sponsor_type}</td>
             <td>${x.why_fit}</td>
@@ -279,14 +304,18 @@ function draftDetails(d) {
       ${claims("Recent news", p.recent_news)}
       ${p.unknowns?.length ? html`<p><strong>Couldn't find</strong></p><ul class="claims">${p.unknowns.map((t) => html`<li>${t}</li>`)}</ul>` : ""}
       <p><strong>Angle for ${d.event_title}</strong><br>${p.angle_for_this_event}</p>
+      ${p.package_fit ? html`<p class="small"><strong>Fits package</strong>: ${p.package_fit}</p>` : ""}
       ${(p.angle_source_urls ?? []).map((u) => html`${link(u)}<br>`)}`;
   }
   if (d.kind === "general_pitch") return pitchBody(p);
+  if (d.kind === "sponsorship_packages") {
+    return html`<p class="small muted">Check the prices against the real costs, and that the team can deliver every benefit marked “confirm”.</p>${packagesBody(p)}`;
+  }
   if (d.kind === "personalized_deck") {
     return html`<p class="small muted">Approving lets the owner or a Head make it into Google Slides from the pipeline.</p>${deckBody(p)}`;
   }
   if (d.kind === "prospect_angle") {
-    return html`<p><strong>Angle for ${d.event_title}</strong><br>${p.angle}</p>${(p.source_urls ?? []).map((u) => html`${link(u)}<br>`)}
+    return html`<p><strong>Angle for ${d.event_title}</strong><br>${p.angle}</p>${p.package_fit ? html`<p class="small"><strong>Fits package</strong>: ${p.package_fit}</p>` : ""}${(p.source_urls ?? []).map((u) => html`${link(u)}<br>`)}
       <p class="small muted">Uses the company's current library fact sheet. <a href="#company/${encodeURIComponent(d.domain)}">Open it</a>.</p>`;
   }
   // event_brief
@@ -381,6 +410,7 @@ async function viewEvent(slug) {
       <h2>${event.title}</h2>
       <p class="muted">${event.slug} · ${event.status}${event.event_date ? ` · ${day(event.event_date)}` : ""} · ${prospects.length} prospects · ${won} won</p>
       ${event.brief ? html`<details><summary>Approved brief</summary><p><strong>${event.brief.one_liner}</strong></p><p>${event.brief.what_happens}</p>${themeLine(event.brief.theme, "Event design")}</details>` : html`<p class="notice">The brief isn't approved yet.</p>`}
+      ${event.packages ? html`<details><summary>Approved packages (${event.packages.packages.length})</summary>${packagesBody(event.packages)}</details>` : event.brief ? html`<p class="small muted">No packages yet. Ask Claude for the sponsorship packages (<code>/sponsorship-packages</code>).</p>` : ""}
       ${event.pitch ? html`<details><summary>Approved general pitch</summary>${pitchBody(event.pitch)}</details>` : event.brief ? html`<p class="small muted">No general pitch yet. Run <code>/general-pitch</code> in Claude.</p>` : ""}
       ${can("head") ? html`
         <div class="grid-form" data-event="${event.slug}">
@@ -407,7 +437,7 @@ function prospectRow(p) {
   return html`
     <details class="prospect" data-prospect="${p.id}">
       <summary class="p-head">
-        <span><strong>${p.company}</strong> <span class="small muted hide-sm">${p.sector}</span></span>
+        <span><strong>${p.company}</strong> <span class="small muted hide-sm">${p.sector}</span>${p.package_fit ? html` <span class="chip hide-sm">${p.package_fit}</span>` : ""}</span>
         <span>${p.fit_score ? `${p.fit_score}/5` : ""}</span>
         <span><span class="chip ${p.stage === "won" ? "green" : p.stage === "lost" ? "red" : ""}">${STAGE_LABEL[p.stage]}</span>${p.proposed_stage ? html` <span class="chip gold" title="Claude suggested this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}</span>
         <span class="small muted hide-sm">${p.owner_email ? `Owner: ${p.owner_email}` : "No owner"}${p.last_contact ? ` · last contact ${day(p.last_contact)}` : ""}</span>
@@ -524,6 +554,10 @@ async function viewSetup() {
   const tokens = await call("tokens");
   const fresh = newToken; newToken = null;
   return html`
+    <div class="card">
+      <h2>New here? Let Claude set it up</h2>
+      <p>Download the <a href="CLAUDE-SETUP.md" download>setup guide</a>, attach it in a Claude chat and say “help me set this up”. Claude walks you through everything below, one step at a time.</p>
+    </div>
     <div class="card">
       <h2>Connect the Claude app</h2>
       <p>For claude.ai, the Claude desktop app and the phone app. No key to copy: you sign in with Google.</p>

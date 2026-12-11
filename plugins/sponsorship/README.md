@@ -11,19 +11,24 @@ https://resala-auc.github.io/sponsorship/
 |---|---|
 | `/sponsorship-setup` | Checks that this laptop is connected to the portal, and walks you through it if not |
 | `/event-brief` | Turns an event idea, notes or a proposal PDF into a structured brief |
-| `/prospect-list` | Finds 15-20 companies likely to sponsor the event, each with a fit score and source links |
+| `/sponsorship-packages` | Designs the event's money tiers and in-kind packages, priced from real costs. Run again after the research to review them |
+| `/prospect-list` | Finds companies likely to sponsor the event (20-30 usually, up to 60 per list), each with a fit score, source links and the package it fits |
 | `/fact-sheet` | Writes a fully sourced fact sheet on each approved company, plus the angle for this event. Reuses the shared library when a sheet is still current |
 | `/general-pitch` | Writes the event's pitch (the story, what sponsors get, proof) and a first-contact email |
 | `/log-update` | Logs a call, meeting or WhatsApp chat with a sponsor: what they care about, their objections and asks, and the next step (contact details are never saved) |
 | `/personalized-deck` | Writes a deck for one company from the pitch, its fact sheet and what it said in discussions, with a visual preview in the Claude app. After approval, the portal makes it into Google Slides |
 
-How it flows: `/event-brief` → Head approves → `/prospect-list` → Head approves
-(unticks weak ones) → `/fact-sheet` → Head checks sources and approves →
-`/general-pitch` → Head approves → the team reaches out and logs each conversation
+How it flows: `/event-brief` → Head approves → `/sponsorship-packages` → Head
+approves → `/prospect-list` → Head approves (unticks weak ones) → `/fact-sheet` →
+Head checks sources and approves → (optional) `/sponsorship-packages` again to
+review the packages against the research → `/general-pitch` → Head approves → the team reaches out and logs each conversation
 with `/log-update` → `/personalized-deck` → Head approves → **Make Google Slides** on
 the prospect → send it, and log it (`deck_sent`).
 
 ## Two ways to connect
+
+New teammates can skip reading this: download `CLAUDE-SETUP.md` (also on the portal's
+Connect Claude page), give it to Claude and say "help me set this up".
 
 - **The Claude app** (claude.ai, the desktop app, or your phone): no install, sign in
   with Google. See [Connect the Claude app](#connect-the-claude-app) below.
@@ -72,7 +77,8 @@ new one. Connections last 90 days; lost a laptop? Revoke its connection there.
    `https://upnmxdgqdkvgzfwqaicb.supabase.co/functions/v1/sponsorship-api/mcp`
 3. Click **Connect**. The portal opens: sign in with Google and click **Allow**.
 4. Download the skills from the portal's **Connect Claude** page (event-brief,
-   prospect-list, fact-sheet, log-update, general-pitch, personalized-deck) and upload each in **Settings →
+   sponsorship-packages, prospect-list, fact-sheet, general-pitch, log-update,
+   personalized-deck) and upload each in **Settings →
    Capabilities → Skills**. Then ask Claude things like "build a prospect list for
    Ramadan Packs 2027".
 
@@ -128,7 +134,8 @@ the Claude connector at `/mcp`, and the nightly Sheet copy). Database:
 security on with no policies; only the function can read them), plus Phase 2's
 `20261202000000_sponsorship_limits.sql` (usage counters, conversation dates) and
 `20261202000100_sponsorship_app_connect.sql` (Claude app connections), and Phase 3's
-`20261203000000_sponsorship_pitch_deck.sql` (general pitch, discussion details, decks).
+`20261203000000_sponsorship_pitch_deck.sql` (general pitch, discussion details, decks), and
+`20261211000000_sponsorship_packages.sql` (packages, the package each prospect fits).
 Google sign-in, sessions and the service-account login live in
 `supabase/functions/_shared/google-auth.ts`, shared with the `submit` function;
 `_shared/shared.test.ts` pins them to submit's original behaviour.

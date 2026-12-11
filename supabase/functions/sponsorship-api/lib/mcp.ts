@@ -5,14 +5,14 @@ import type { Caller } from "./auth.ts";
 import { AuthError } from "./auth.ts";
 import { db } from "./db.ts";
 import { createMcpHandler, McpServer, z } from "./deps.ts";
-import { EventBrief, FactSheet, GeneralPitch, PersonalizedDeck, ProspectAngle, ProspectList, Update } from "./schemas.ts";
+import { EventBrief, FactSheet, GeneralPitch, PersonalizedDeck, ProspectAngle, ProspectList, SponsorshipPackages, Update } from "./schemas.ts";
 import * as store from "./store.ts";
 import { hit } from "./limits.ts";
 import { InputError } from "./text.ts";
 
 const EventSlug = z.string().trim().min(1).max(60).describe('The event\'s short name from list_events, e.g. "ramadan-packs-2027".');
 const Domain = z.string().trim().min(1).max(120).describe('The company\'s library key, e.g. "banquemisr.com" or "nestle.com-egypt".');
-const Kind = z.enum(["event_brief", "prospect_list", "fact_sheet", "prospect_angle", "general_pitch", "personalized_deck"]);
+const Kind = z.enum(["event_brief", "prospect_list", "fact_sheet", "prospect_angle", "general_pitch", "personalized_deck", "sponsorship_packages"]);
 
 type Result = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
@@ -65,7 +65,7 @@ export function buildServer(caller: Caller): McpServer {
 
   server.registerTool("get_event", {
     title: "Get an event",
-    description: "An event's approved brief, approved general pitch, and its approved prospects: fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
+    description: "An event's approved brief, approved packages (tiers and in-kind offers), approved general pitch, and its approved prospects (with the package each fits): fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
     inputSchema: z.object({ event_slug: EventSlug }),
     annotations: READ,
   }, ({ event_slug }) => read(() => store.getEvent(sql, event_slug)));
@@ -125,6 +125,13 @@ export function buildServer(caller: Caller): McpServer {
     inputSchema: z.object({ event_slug: EventSlug, domain: Domain, angle: ProspectAngle }),
     annotations: SAVE,
   }, ({ event_slug, domain, angle }) => save(() => store.saveProspectAngle(sql, caller, event_slug, domain, angle)));
+
+  server.registerTool("save_sponsorship_packages", {
+    title: "Save the sponsorship packages",
+    description: "Save the event's packages (money tiers, in-kind and mixed packages, each with its price worked out from real costs and its benefits) as a draft for a Head to approve. mode \"draft\" after the brief; mode \"review\" to update approved packages from what the research found, listing each change and why. Needs the approved brief. Saving again replaces the earlier pending draft.",
+    inputSchema: z.object({ event_slug: EventSlug, packages: SponsorshipPackages }),
+    annotations: SAVE,
+  }, ({ event_slug, packages }) => save(() => store.saveSponsorshipPackages(sql, caller, event_slug, packages)));
 
   server.registerTool("save_general_pitch", {
     title: "Save the general pitch",

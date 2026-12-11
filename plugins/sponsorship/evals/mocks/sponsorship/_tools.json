@@ -31,7 +31,7 @@
   {
    "name": "get_event",
    "title": "Get an event",
-   "description": "An event's approved brief, approved general pitch, and its approved prospects: fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
+   "description": "An event's approved brief, approved packages (tiers and in-kind offers), approved general pitch, and its approved prospects (with the package each fits): fit, angle, pipeline stage, whether the library fact sheet is current, and the latest logged update. Contact details are never included.",
    "inputSchema": {
     "type": "object",
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -112,7 +112,8 @@
        "fact_sheet",
        "prospect_angle",
        "general_pitch",
-       "personalized_deck"
+       "personalized_deck",
+       "sponsorship_packages"
       ]
      },
      "event_slug": {
@@ -322,6 +323,42 @@
          "maxLength": 600
         },
         "description": "Anything you assumed because the organizer didn't say."
+       },
+       "theme": {
+        "description": "Only if the user shared the event's flyer or design: its colors, for the decks.",
+        "type": "object",
+        "properties": {
+         "name": {
+          "description": "A short name for the look, e.g. \"Ramadan lanterns: night blue and gold\".",
+          "type": "string",
+          "maxLength": 80
+         },
+         "primary": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "The event design's main color (its background or dominant color)."
+         },
+         "secondary": {
+          "description": "A second color from the design, if it has one.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+         },
+         "accent": {
+          "description": "The highlight color (buttons, small details), if it has one.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+         },
+         "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "What the colors were taken from, e.g. \"Ramadan Packs 2027 Instagram flyer\"."
+         }
+        },
+        "required": [
+         "primary",
+         "source"
+        ]
        }
       },
       "required": [
@@ -367,7 +404,7 @@
       "properties": {
        "prospects": {
         "minItems": 1,
-        "maxItems": 25,
+        "maxItems": 60,
         "type": "array",
         "items": {
          "type": "object",
@@ -418,6 +455,11 @@
             "type": "string",
             "maxLength": 2000
            }
+          },
+          "package_fit": {
+           "description": "The name of the approved package this company fits best (from get_event's packages), if the event has packages.",
+           "type": "string",
+           "maxLength": 60
           }
          },
          "required": [
@@ -649,6 +691,11 @@
          "type": "string",
          "maxLength": 2000
         }
+       },
+       "package_fit": {
+        "description": "The name of the approved package this company fits best, judged from the research, if the event has packages.",
+        "type": "string",
+        "maxLength": 60
        }
       },
       "required": [
@@ -713,6 +760,11 @@
          "type": "string",
          "maxLength": 2000
         }
+       },
+       "package_fit": {
+        "description": "The approved package this company fits best, if the event has packages.",
+        "type": "string",
+        "maxLength": 60
        }
       },
       "required": [
@@ -725,6 +777,275 @@
      "event_slug",
      "domain",
      "angle"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "save_sponsorship_packages",
+   "title": "Save the sponsorship packages",
+   "description": "Save the event's packages (money tiers, in-kind and mixed packages, each with its price worked out from real costs and its benefits) as a draft for a Head to approve. mode \"draft\" after the brief; mode \"review\" to update approved packages from what the research found, listing each change and why. Needs the approved brief. Saving again replaces the earlier pending draft.",
+   "inputSchema": {
+    "type": "object",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+     "event_slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The event's short name from list_events, e.g. \"ramadan-packs-2027\"."
+     },
+     "packages": {
+      "type": "object",
+      "properties": {
+       "mode": {
+        "type": "string",
+        "enum": [
+         "draft",
+         "review"
+        ],
+        "description": "\"draft\" for the first version (after the brief); \"review\" when updating it from what the research found."
+       },
+       "basis": {
+        "type": "object",
+        "properties": {
+         "total_ask_egp": {
+          "description": "The money the event needs from sponsors, from the brief or the organizer.",
+          "type": "number",
+          "minimum": 0
+         },
+         "unit_costs": {
+          "maxItems": 15,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "item": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 120,
+             "description": "e.g. \"one Ramadan pack\", \"printing 8,000 bags\""
+            },
+            "cost_egp": {
+             "type": "number",
+             "minimum": 0
+            },
+            "source": {
+             "type": "string",
+             "enum": [
+              "event brief",
+              "organizer"
+             ]
+            }
+           },
+           "required": [
+            "item",
+            "cost_egp",
+            "source"
+           ]
+          },
+          "description": "The real costs the prices are worked out from."
+         }
+        },
+        "required": [
+         "unit_costs"
+        ]
+       },
+       "packages": {
+        "minItems": 1,
+        "maxItems": 12,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 60,
+           "description": "e.g. \"Title partner\", \"Gold\", \"In-kind: rice and oil\""
+          },
+          "kind": {
+           "type": "string",
+           "enum": [
+            "money",
+            "in_kind",
+            "mixed"
+           ]
+          },
+          "amount_egp": {
+           "description": "The money part, if any.",
+           "type": "number",
+           "minimum": 0
+          },
+          "in_kind": {
+           "default": [],
+           "maxItems": 10,
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "item": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+             },
+             "quantity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+             },
+             "value_egp": {
+              "description": "Its value, worked out from unit_costs, if known.",
+              "type": "number",
+              "minimum": 0
+             }
+            },
+            "required": [
+             "item",
+             "quantity"
+            ]
+           }
+          },
+          "slots": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 50,
+           "description": "How many sponsors can take this package."
+          },
+          "floor_egp": {
+           "description": "The lowest money amount the team accepts when a deck adapts this package. Leave out if it can't go lower.",
+           "type": "number",
+           "minimum": 0
+          },
+          "for_sponsor_types": {
+           "maxItems": 6,
+           "type": "array",
+           "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+           },
+           "description": "Who it is made for, e.g. \"banks\", \"food producers\"."
+          },
+          "benefits": {
+           "minItems": 1,
+           "maxItems": 15,
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 250
+             },
+             "needs_confirmation": {
+              "default": false,
+              "description": "True if the team must confirm it can deliver this.",
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "text"
+            ]
+           }
+          },
+          "why_this_price": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 600,
+           "description": "How the amount or value follows from the costs and the benefits."
+          }
+         },
+         "required": [
+          "name",
+          "kind",
+          "slots",
+          "for_sponsor_types",
+          "benefits",
+          "why_this_price"
+         ]
+        }
+       },
+       "covers_ask": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 800,
+        "description": "How the packages together cover the ask, with the sum, without overselling limited benefits."
+       },
+       "rules": {
+        "maxItems": 10,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 300
+        },
+        "description": "Exclusivity (e.g. one bank only) and which packages can be combined."
+       },
+       "assumptions": {
+        "maxItems": 15,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 400
+        },
+        "description": "Anything the organizer didn't give and you had to assume. Prices never rest on a guessed cost."
+       },
+       "changes": {
+        "description": "Review mode only: what changed from the approved packages, and why.",
+        "maxItems": 15,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "change": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 300
+          },
+          "reason": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 600,
+           "description": "What the research or the discussions showed."
+          },
+          "source_urls": {
+           "maxItems": 5,
+           "type": "array",
+           "items": {
+            "type": "string",
+            "maxLength": 2000
+           }
+          }
+         },
+         "required": [
+          "change",
+          "reason",
+          "source_urls"
+         ]
+        }
+       }
+      },
+      "required": [
+       "mode",
+       "basis",
+       "packages",
+       "covers_ask",
+       "rules",
+       "assumptions"
+      ]
+     }
+    },
+    "required": [
+     "event_slug",
+     "packages"
     ]
    },
    "annotations": {
@@ -951,7 +1272,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80,
-          "description": "The tier offered, from the brief, or a custom name."
+          "description": "The package offered to this company."
+         },
+         "based_on": {
+          "description": "The name of the approved package this adapts (from the event's packages). Leave out only for a custom package the user asked for.",
+          "type": "string",
+          "maxLength": 60
          },
          "amount_egp": {
           "type": "number",
@@ -1023,6 +1349,42 @@
          "maxLength": 2000
         },
         "description": "Pages behind the claims about the company."
+       },
+       "theme": {
+        "description": "Only if the user shared a flyer or design for this deck and the brief has no theme, or a different one is wanted: its colors. Otherwise leave out (the brief's theme, or Resala's own look, is used).",
+        "type": "object",
+        "properties": {
+         "name": {
+          "description": "A short name for the look, e.g. \"Ramadan lanterns: night blue and gold\".",
+          "type": "string",
+          "maxLength": 80
+         },
+         "primary": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "The event design's main color (its background or dominant color)."
+         },
+         "secondary": {
+          "description": "A second color from the design, if it has one.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+         },
+         "accent": {
+          "description": "The highlight color (buttons, small details), if it has one.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+         },
+         "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "What the colors were taken from, e.g. \"Ramadan Packs 2027 Instagram flyer\"."
+         }
+        },
+        "required": [
+         "primary",
+         "source"
+        ]
        }
       },
       "required": [

@@ -76,6 +76,6 @@ format. If it returns an error, fix what it says and save again.
 ## Step 5: Report
 
 Tell the user the event's short name, that the brief is waiting for a Head to
-approve it in the portal (Approvals), and that `/prospect-list` comes next once it
-is approved. If no design was shared, add that they can share the event's flyer
+approve it in the portal (Approvals), and that the sponsorship packages
+(`/sponsorship-packages`) come next once it is approved, then `/prospect-list`. If no design was shared, add that they can share the event's flyer
 any time (re-run `/event-brief` with it) so the sponsor decks pick up its colors.

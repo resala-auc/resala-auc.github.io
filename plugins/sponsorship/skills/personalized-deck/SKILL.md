@@ -57,9 +57,14 @@ Check what's missing and tell the user before writing:
   batch of packs). If the honest answer needs a team decision, write it as a
   proposal ("we can offer…") and tell the user to confirm it before sending.
   Settled ones can be answered briefly.
-- **package**: the tier from the brief that fits what they asked and their budget
-  signal; adjust benefits to their asks only where the brief allows it. A custom
-  package is fine if the user says so. Never make up an amount.
+- **package**: start from the **approved package** that fits them (the prospect's
+  `package_fit`, their budget signal, what they asked) and set `based_on` to its
+  exact name. Adjust it to them: swap benefits for ones they asked for where the
+  packages allow it, combine money and in kind if they want. The amount can't go
+  below the package's `floor_egp` (no floor: not below its `amount_egp`); the server
+  refuses it. A custom package (no `based_on`) only if the user asks for one. No
+  approved packages: use the brief's tiers and tell the user packages would help.
+  Never make up an amount.
 - **proof_points**: from the approved pitch, each with its source (`"event brief"`,
   `"organizer"`, or a link).
 - **next_step**: the concrete thing proposed (a meeting date, a decision by a date).

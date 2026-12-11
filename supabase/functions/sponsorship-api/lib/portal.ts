@@ -66,7 +66,7 @@ export async function handle(
         where d.status = 'awaiting_approval'
         order by d.created_at limit 100`;
     case "approve": {
-      const input = parse(z.object({ id: Id, payload: z.unknown().optional(), remove: z.array(z.number().int().min(0)).max(50).optional() }), body);
+      const input = parse(z.object({ id: Id, payload: z.unknown().optional(), remove: z.array(z.number().int().min(0)).max(100).optional() }), body);
       return await approveDraft(sql, caller, input.id, { payload: input.payload, remove: input.remove }, staleDays());
     }
     case "reject": {
@@ -108,7 +108,7 @@ export async function handle(
       const event = await eventBySlug(sql, input.event_slug, true);
       const showContacts = atLeast(caller, "member");
       const prospects = await sql`
-        select p.id, c.name as company, c.domain, c.sector, p.fit_score, p.why_fit, p.sponsor_type, p.angle,
+        select p.id, c.name as company, c.domain, c.sector, p.fit_score, p.why_fit, p.sponsor_type, p.package_fit, p.angle,
                p.stage, p.proposed_stage, p.owner_email, p.last_contact, p.updated_at,
                p.deck, p.deck_url, p.deck_made_at,
                ${showContacts ? sql`p.contact_name, p.contact_email, p.contact_phone, p.notes,` : sql``}

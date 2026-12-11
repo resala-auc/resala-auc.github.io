@@ -48,6 +48,8 @@ await zipSkills("plugins/sponsorship/skills", "dist/sponsorship/skills");
 // The round badge drawn on every sponsor deck (sponsorship-api/lib/slides.ts
 // LOGO_URL). Google fetches it from the live site when it makes a deck.
 await cp("experience/public/resala-logo.png", "dist/sponsorship/resala-logo.png");
+// The setup guide a new teammate gives to Claude (linked on the Connect Claude page).
+await cp("plugins/sponsorship/CLAUDE-SETUP.md", "dist/sponsorship/CLAUDE-SETUP.md");
 // Styles shared by the forms above and by the two leadership dashboards.
 await cp("forms.css", "dist/forms.css");
 await cp("dashboard.css", "dist/dashboard.css");

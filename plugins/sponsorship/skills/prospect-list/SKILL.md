@@ -34,6 +34,12 @@ Call `list_events` and confirm which event with the user (its short name, e.g.
   without an approved brief.
 - `get_event` also lists prospects already approved for this event. Don't suggest
   them again unless the user asks for a full redo.
+- **Packages:** if `get_event` has approved `packages`, search for companies that fit
+  each one (its `for_sponsor_types`, its in-kind items), and give each prospect the
+  `package_fit` it fits best (the package's exact name). No packages yet: suggest
+  `/sponsorship-packages` first, since it tells the search what to look for. If the
+  user wants to go on anyway, or already asked you to just do it, search from the
+  brief, leave `package_fit` out, and say in your report that packages are missing.
 - Call `get_latest_draft` with kind `prospect_list`. If the last list was
   **rejected**, read `reject_reason` and fix exactly that this time.
 
@@ -62,7 +68,9 @@ makers and local chains, only announce their giving in Arabic news (e.g. search
 "كراتين رمضان" with the company or sector name).
 
 Cover a mix: multinationals in Egypt, large Egyptian companies (banks, telecoms,
-FMCG, real estate), and smaller local brands that fit the in-kind ask.
+FMCG, real estate), and smaller local brands that fit the in-kind ask. With
+packages, make sure every package has candidates: the in-kind ones need producers,
+suppliers and distributors of those goods, not only big CSR spenders.
 
 **Rules, no exceptions:**
 - Every `why_fit` must rest on at least one source you **actually opened** and that
@@ -75,7 +83,9 @@ FMCG, real estate), and smaller local brands that fit the in-kind ask.
 - One entry per company, keyed by its **Egypt** website domain (e.g.
   `vodafone.com.eg`). If the Egypt business only has a global or group site, use
   `<global-domain>-egypt` (e.g. `nestle.com-egypt`).
-- Aim for 15-20 prospects (25 at most). Fewer is fine if the evidence is thin; say so.
+- Aim for 20-30 prospects; up to 60 in one list when the event needs many sponsors
+  (many slots or many in-kind items). Quality over count: fewer is fine if the
+  evidence is thin; say so.
   List notable companies you considered and left out in `not_included`, with why.
 
 **Fit score (1-5):**
@@ -95,6 +105,7 @@ fix what it says and save again. Saving again replaces your earlier pending list
 
 Tell the user, briefly:
 - how many prospects, and how many are past sponsors
+- with packages: how many candidates each package has, and any package with too few
 - the top 5, one line each
 - anything you couldn't find good evidence for
 - next step: a Head approves the list in the portal (Approvals), unticking any

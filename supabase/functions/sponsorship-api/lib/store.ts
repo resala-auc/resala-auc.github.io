@@ -30,7 +30,7 @@ export async function getEvent(sql: Sql, slug: string): Promise<Row> {
   const event = await eventBySlug(sql, slug);
   const prospects = await sql`
     select c.name, c.domain, c.sector, c.previously_sponsored, p.fit_score, p.why_fit, p.sponsor_type,
-           p.angle, p.stage, p.proposed_stage, p.owner_email, p.last_contact,
+           p.package_fit, p.angle, p.stage, p.proposed_stage, p.owner_email, p.last_contact,
            fs.verified_at as fact_sheet_verified_at, (fs.stale_after < now()) as fact_sheet_stale,
            u.summary as last_update, u.next_step, u.next_step_date, u.happened_on::text as last_update_on
     from sp_prospects p
@@ -43,7 +43,7 @@ export async function getEvent(sql: Sql, slug: string): Promise<Row> {
     order by p.fit_score desc nulls last, c.name`;
   return {
     slug: event.slug, title: event.title, event_date: event.event_date, status: event.status,
-    brief: event.brief, pitch: event.pitch, prospects,
+    brief: event.brief, packages: event.packages, pitch: event.pitch, prospects,
   };
 }
 
@@ -58,7 +58,7 @@ export async function getProspect(sql: Sql, slug: string, domain: string): Promi
   const key = normalizeDomain(domain);
   const [prospect] = await sql`
     select p.id, c.name as company, c.domain, c.sector, c.previously_sponsored, p.fit_score, p.why_fit,
-           p.sponsor_type, p.angle, p.stage, p.proposed_stage, p.owner_email, p.last_contact,
+           p.sponsor_type, p.package_fit, p.angle, p.stage, p.proposed_stage, p.owner_email, p.last_contact,
            p.deck, p.deck_url is not null as deck_made
     from sp_prospects p join sp_companies c on c.id = p.company_id
     where p.event_id = ${event.id} and c.domain = ${key}`;
@@ -69,7 +69,10 @@ export async function getProspect(sql: Sql, slug: string, domain: string): Promi
     order by happened_on desc, created_at desc limit 30`;
   const { id: _id, ...rest } = prospect;
   return {
-    event: { slug: event.slug, title: event.title, event_date: event.event_date, brief: event.brief, pitch: event.pitch },
+    event: {
+      slug: event.slug, title: event.title, event_date: event.event_date,
+      brief: event.brief, packages: event.packages, pitch: event.pitch,
+    },
     prospect: rest,
     fact_sheet: await getFactSheet(sql, key),
     updates,
@@ -151,6 +154,23 @@ async function companyFor(tx: Tx, name: string, domain: string, sector: string):
 
 const PENDING = "It is waiting for a Head to approve it in the portal.";
 
+/** The approved package with this name (any case), or null. */
+export function findPackage(packages: Row | null, name: string | undefined): Row | null {
+  const wanted = String(name ?? "").trim().toLowerCase();
+  if (!packages || !wanted) return null;
+  return packages.packages.find((p: Row) => String(p.name).trim().toLowerCase() === wanted) ?? null;
+}
+
+/** A package_fit must name one of the event's approved packages (or be left out). */
+function checkPackageFit(event: Row, fit: string | undefined, who: string): void {
+  if (!fit) return;
+  if (!event.packages) throw new InputError(`"${event.slug}" has no approved packages yet, so leave package_fit out for ${who}.`);
+  if (!findPackage(event.packages, fit)) {
+    const names = event.packages.packages.map((p: Row) => `"${p.name}"`).join(", ");
+    throw new InputError(`package_fit "${fit}" for ${who} is not one of the approved packages: ${names}.`);
+  }
+}
+
 export async function saveEventBrief(sql: Sql, caller: Caller, brief: unknown, slug?: string): Promise<Saved & { event_slug: string }> {
   requireRole(caller, "member", "save drafts");
   const value = valid("event_brief", brief);
@@ -191,6 +211,7 @@ export async function saveProspectList(sql: Sql, caller: Caller, slug: string, l
   }
   return await sql.begin(async (tx: Tx) => {
     const event = await eventBySlug(tx, slug);
+    for (const p of value.prospects) checkPackageFit(event, p.package_fit, p.domain);
     const id = await insertDraft(tx, caller, "prospect_list", event.id, null, value);
     return { draft_id: id, status: "awaiting_approval", message: `Saved ${value.prospects.length} prospects for "${event.slug}". ${PENDING}` };
   });
@@ -207,10 +228,14 @@ export async function saveFactSheet(sql: Sql, caller: Caller, slug: string, shee
   value.domain = normalizeDomain(value.domain);
   return await sql.begin(async (tx: Tx) => {
     const event = await eventBySlug(tx, slug);
+    checkPackageFit(event, value.package_fit, value.domain);
     const companyId = await companyFor(tx, value.company, value.domain, value.sector);
     const current = await getFactSheet(tx, value.domain);
     if (current && !current.stale) {
-      const angle = valid("prospect_angle", { angle: value.angle_for_this_event, source_urls: value.angle_source_urls });
+      const angle = valid("prospect_angle", {
+        angle: value.angle_for_this_event, source_urls: value.angle_source_urls,
+        ...(value.package_fit ? { package_fit: value.package_fit } : {}),
+      });
       const id = await insertDraft(tx, caller, "prospect_angle", event.id, companyId, angle);
       return {
         draft_id: id, kind: "prospect_angle", status: "awaiting_approval",
@@ -234,6 +259,35 @@ export async function saveGeneralPitch(sql: Sql, caller: Caller, slug: string, p
   });
 }
 
+/** The event's packages: drafted after the brief, reviewed after the research. */
+export async function saveSponsorshipPackages(sql: Sql, caller: Caller, slug: string, packages: unknown): Promise<Saved> {
+  requireRole(caller, "member", "save drafts");
+  const value = valid("sponsorship_packages", packages);
+  const names = new Set<string>();
+  for (const p of value.packages) {
+    const key = p.name.trim().toLowerCase();
+    if (names.has(key)) throw new InputError(`Two packages are called "${p.name}". Give each a different name.`);
+    names.add(key);
+    if (p.kind !== "in_kind" && p.amount_egp === undefined) throw new InputError(`"${p.name}" is a ${p.kind} package: give its amount_egp.`);
+    if (p.kind !== "money" && !p.in_kind.length) throw new InputError(`"${p.name}" is a ${p.kind} package: list its in_kind items.`);
+    if (p.floor_egp !== undefined && (p.amount_egp === undefined || p.floor_egp > p.amount_egp)) {
+      throw new InputError(`"${p.name}": floor_egp must be at most its amount_egp.`);
+    }
+  }
+  return await sql.begin(async (tx: Tx) => {
+    const event = await eventBySlug(tx, slug);
+    if (!event.brief) throw new InputError(`"${event.slug}" has no approved brief yet. The packages are built on it: get it approved first.`);
+    if (value.mode === "review" && !event.packages) {
+      throw new InputError(`"${event.slug}" has no approved packages to review yet. Save them with mode "draft".`);
+    }
+    if (value.mode === "review" && !value.changes?.length) {
+      throw new InputError('A review lists its changes (what changed and why). If nothing should change, don\'t save; tell the user the packages still hold.');
+    }
+    const id = await insertDraft(tx, caller, "sponsorship_packages", event.id, null, value);
+    return { draft_id: id, status: "awaiting_approval", message: `Saved the packages for "${event.slug}". ${PENDING}` };
+  });
+}
+
 /** A deck written for one approved prospect. After approval, the portal makes it into Google Slides. */
 export async function savePersonalizedDeck(sql: Sql, caller: Caller, slug: string, domain: string, deck: unknown): Promise<Saved> {
   requireRole(caller, "member", "save drafts");
@@ -242,6 +296,18 @@ export async function savePersonalizedDeck(sql: Sql, caller: Caller, slug: strin
   return await sql.begin(async (tx: Tx) => {
     const event = await eventBySlug(tx, slug);
     if (!event.brief) throw new InputError(`"${event.slug}" has no approved brief yet. Get it approved first.`);
+    const pkg = value.package;
+    if (pkg.based_on) {
+      const base = findPackage(event.packages, pkg.based_on);
+      if (!base) {
+        const names = event.packages ? event.packages.packages.map((p: Row) => `"${p.name}"`).join(", ") : "none approved yet";
+        throw new InputError(`package.based_on "${pkg.based_on}" is not one of the event's approved packages (${names}).`);
+      }
+      const floor = base.floor_egp ?? base.amount_egp;
+      if (floor !== undefined && pkg.amount_egp !== undefined && pkg.amount_egp < floor) {
+        throw new InputError(`EGP ${pkg.amount_egp.toLocaleString("en")} is below the lowest amount the team accepts for "${base.name}" (EGP ${Number(floor).toLocaleString("en")}). Offer at least that, or a smaller package.`);
+      }
+    }
     const [prospect] = await tx`
       select p.company_id from sp_prospects p join sp_companies c on c.id = p.company_id
       where p.event_id = ${event.id} and c.domain = ${key}`;
@@ -257,6 +323,7 @@ export async function saveProspectAngle(sql: Sql, caller: Caller, slug: string, 
   const key = normalizeDomain(domain);
   return await sql.begin(async (tx: Tx) => {
     const event = await eventBySlug(tx, slug);
+    checkPackageFit(event, value.package_fit, key);
     const [company] = await tx`
       select c.id from sp_companies c
       where c.domain = ${key} and c.approved and exists (select 1 from sp_fact_sheets f where f.company_id = c.id)`;

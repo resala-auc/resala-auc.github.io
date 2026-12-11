@@ -117,7 +117,7 @@ Deno.test({ name: "MCP: auth, kill switch, tools list", ...opts, fn: async () =>
   const list = await mcp(token, "tools/list");
   const names = list.body.result.tools.map((t: { name: string }) => t.name).sort();
   assertEquals(names, ["get_event", "get_fact_sheet", "get_latest_draft", "get_prospect", "list_companies", "list_events", "save_event_brief",
-    "save_fact_sheet", "save_general_pitch", "save_personalized_deck", "save_prospect_angle", "save_prospect_list", "save_update", "whoami"]);
+    "save_fact_sheet", "save_general_pitch", "save_personalized_deck", "save_prospect_angle", "save_prospect_list", "save_sponsorship_packages", "save_update", "whoami"]);
   assertEquals((await tool(token, "whoami")).value.role, "member");
 
   Deno.env.set("SPONSORSHIP_API_DISABLED", "true");
@@ -608,7 +608,112 @@ Deno.test({ name: "Phase 3: general pitch, discussion details, personalized deck
   assertEquals(pipe.body.prospects[0].updates[0].details.asks, ["Logo"]);
   await sql`update sp_prospects set deck_url = 'https://docs.google.com/presentation/d/z/edit' where id = ${p.id}`;
   const mirror = await loadMirror(sql);
-  assertEquals(mirror.Pipeline[2].at(-1), "https://docs.google.com/presentation/d/z/edit");
+  assertEquals(mirror.Pipeline[2][mirror.Pipeline[1].indexOf("Deck")], "https://docs.google.com/presentation/d/z/edit");
+}});
+
+Deno.test({ name: "Packages: draft, review, package fit, deck floor; 60-prospect lists", ...opts, fn: async () => {
+  await wipe();
+  const token = await tokenFor(member);
+  const packages = {
+    mode: "draft",
+    basis: { total_ask_egp: 3360000, unit_costs: [{ item: "one Ramadan pack", cost_egp: 420, source: "event brief" }] },
+    packages: [
+      { name: "Title partner", kind: "money", amount_egp: 1000000, slots: 1, floor_egp: 900000, for_sponsor_types: ["banks"],
+        benefits: [{ text: "Logo on every pack", needs_confirmation: false }], why_this_price: "2,380 packs x 420" },
+      { name: "Gold", kind: "money", amount_egp: 420000, slots: 3, for_sponsor_types: ["telecoms"],
+        benefits: [{ text: "Logo on 1,000 packs" }], why_this_price: "1,000 packs x 420" },
+      { name: "In-kind: rice", kind: "in_kind", in_kind: [{ item: "rice", quantity: "8 tons" }], slots: 2, for_sponsor_types: ["food producers"],
+        benefits: [{ text: "Thanks post", needs_confirmation: true }], why_this_price: "Rice for 8,000 packs" },
+    ],
+    covers_ask: "1,000,000 + 3 x 420,000 + in kind", rules: ["One bank only"], assumptions: [],
+  };
+  const saved = await tool(token, "save_event_brief", { brief });
+  const slug = saved.value.event_slug;
+  const early = await tool(token, "save_sponsorship_packages", { event_slug: slug, packages });
+  assert(early.isError && early.text.includes("no approved brief"), early.text);
+  await approveDraft(sql, head, saved.value.draft_id, {}, 90);
+
+  // Shape checks the schema can't express.
+  const noAmount = await tool(token, "save_sponsorship_packages", { event_slug: slug, packages: { ...packages, packages: [{ ...packages.packages[1], amount_egp: undefined }] } });
+  assert(noAmount.isError && noAmount.text.includes("amount_egp"), noAmount.text);
+  const twice = await tool(token, "save_sponsorship_packages", { event_slug: slug, packages: { ...packages, packages: [packages.packages[1], { ...packages.packages[1], name: "gold" }] } });
+  assert(twice.isError && twice.text.includes("Two packages"), twice.text);
+  const badFloor = await tool(token, "save_sponsorship_packages", { event_slug: slug, packages: { ...packages, packages: [{ ...packages.packages[1], floor_egp: 500000 }] } });
+  assert(badFloor.isError && badFloor.text.includes("floor_egp"), badFloor.text);
+  const reviewFirst = await tool(token, "save_sponsorship_packages", { event_slug: slug, packages: { ...packages, mode: "review" } });
+  assert(reviewFirst.isError && reviewFirst.text.includes("no approved packages"), reviewFirst.text);
+
+  // package_fit needs approved packages.
+  const tooSoon = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [{ ...prospect("Banque Misr", "banquemisr.com"), package_fit: "Gold" }] } });
+  assert(tooSoon.isError && tooSoon.text.includes("no approved packages"), tooSoon.text);
+
+  const draft = await tool(token, "save_sponsorship_packages", { event_slug: slug, packages });
+  assert(!draft.isError, draft.text);
+  await approveDraft(sql, head, draft.value.draft_id, {}, 90);
+  const event = (await tool(token, "get_event", { event_slug: slug })).value;
+  assertEquals(event.packages.packages.map((p: { name: string }) => p.name), ["Title partner", "Gold", "In-kind: rice"]);
+
+  // A review must say what changed.
+  const noChanges = await tool(token, "save_sponsorship_packages", { event_slug: slug, packages: { ...packages, mode: "review" } });
+  assert(noChanges.isError && noChanges.text.includes("changes"), noChanges.text);
+  const review = await tool(token, "save_sponsorship_packages", {
+    event_slug: slug,
+    packages: { ...packages, mode: "review", changes: [{ change: "Gold to 380,000", reason: "Banks give 300-400k", source_urls: [SRC] }],
+      packages: [packages.packages[0], { ...packages.packages[1], amount_egp: 380000, why_this_price: "Budget signals" }, packages.packages[2]] },
+  });
+  assert(!review.isError, review.text);
+
+  // Prospect lists: package_fit must be a real package; up to 60 companies.
+  const wrongFit = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [{ ...prospect("Banque Misr", "banquemisr.com"), package_fit: "Platinum" }] } });
+  assert(wrongFit.isError && wrongFit.text.includes('"Title partner"'), wrongFit.text);
+  const many = Array.from({ length: 60 }, (_, i) => ({ ...prospect(`Company ${i}`, `company${i}.com.eg`), why_fit: "Runs Ramadan campaigns across Egypt every year, with food boxes and volunteering", package_fit: i ? "gold" : "Title partner" }));
+  const big = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: many } });
+  assert(!big.isError, big.text);
+  const tooMany = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [...many, { ...prospect("X", "x61.com.eg") }] } });
+  assert(tooMany.isError, tooMany.text);
+  // Untick beyond the old 50-position limit.
+  const approved = await portal(head, "approve", { id: big.value.draft_id, remove: [55, 56, 57, 58, 59] });
+  assertEquals(approved.status, 200, JSON.stringify(approved.body));
+  assertEquals(Number((await sql`select count(*)::int as n from sp_prospects`)[0].n), 55);
+  const [{ package_fit }] = await sql`select p.package_fit from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'company0.com.eg'`;
+  assertEquals(package_fit, "Title partner");
+
+  // A fact sheet can move the fit; one without package_fit keeps it.
+  const fs = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: { ...sheet("company1.com.eg"), company: "Company 1", package_fit: "In-kind: rice" } });
+  assert(!fs.isError, fs.text);
+  await approveDraft(sql, head, fs.value.draft_id, {}, 90);
+  const fitOf = async (d: string) => (await sql`select p.package_fit from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = ${d}`)[0].package_fit;
+  assertEquals(await fitOf("company1.com.eg"), "In-kind: rice");
+  const fs2 = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: { ...sheet("company2.com.eg"), company: "Company 2" } });
+  await approveDraft(sql, head, fs2.value.draft_id, {}, 90);
+  assertEquals(await fitOf("company2.com.eg"), "gold");
+  // The library sheet itself has no event-specific fit.
+  const [{ sheet: stored }] = await sql`select f.sheet from sp_fact_sheets f join sp_companies c on c.id = f.company_id where c.domain = 'company1.com.eg'`;
+  assert(!("package_fit" in stored));
+
+  // Decks: based_on must exist, and the amount can't go under the floor (or the amount, with no floor).
+  const deck = {
+    company: "Company 0", title: "With Company 0", why_you: "You fund Ramadan giving.",
+    their_priorities: [{ priority: "Impact", how_we_meet_it: "Packs" }], concerns_answered: [],
+    package: { name: "Title partner, adapted", based_on: "Title partner", amount_egp: 950000, in_kind: [], benefits: ["Logo"] },
+    proof_points: [], next_step: "Meet", source_urls: [],
+  };
+  const ok = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "company0.com.eg", deck });
+  assert(!ok.isError, ok.text);
+  const unknown = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "company0.com.eg", deck: { ...deck, package: { ...deck.package, based_on: "Diamond" } } });
+  assert(unknown.isError && unknown.text.includes("not one of the event's approved packages"), unknown.text);
+  const cheap = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "company0.com.eg", deck: { ...deck, package: { ...deck.package, amount_egp: 800000 } } });
+  assert(cheap.isError && cheap.text.includes("EGP 900,000"), cheap.text);
+  const goldCheap = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "company1.com.eg", deck: { ...deck, company: "Company 1", package: { ...deck.package, based_on: "gold", amount_egp: 400000 } } });
+  assert(goldCheap.isError && goldCheap.text.includes("EGP 420,000"), goldCheap.text);
+  const custom = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "company1.com.eg", deck: { ...deck, company: "Company 1", package: { ...deck.package, based_on: undefined, amount_egp: 10 } } });
+  assert(!custom.isError, custom.text);
+
+  // The pipeline shows the fit; the Sheet copy has it.
+  const pipe = await portal(head, "pipeline", { event_slug: slug });
+  assert(pipe.body.prospects.some((p: { package_fit: string }) => p.package_fit === "Title partner"));
+  const mirror = await loadMirror(sql);
+  assert(mirror.Pipeline.some((row) => row[mirror.Pipeline[1].indexOf("Package")] === "In-kind: rice"));
 }});
 
 Deno.test("buildMirror only has whitelisted columns", () => {

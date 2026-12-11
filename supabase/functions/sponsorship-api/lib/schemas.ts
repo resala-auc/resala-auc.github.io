@@ -5,6 +5,11 @@ import { z } from "./deps.ts";
 import { findContacts, isHttpUrl } from "./text.ts";
 
 export const MAX_PAYLOAD_BYTES = 20_000;
+/** Bigger drafts: a long prospect list, a full set of packages. */
+const MAX_BYTES_BY_KIND: Partial<Record<string, number>> = { prospect_list: 60_000, sponsorship_packages: 30_000 };
+
+/** Most prospects one saved list can hold (an event can get more through later lists). */
+export const MAX_PROSPECTS_PER_LIST = 60;
 
 export const STAGES = ["approved", "contacted", "in_discussion", "deck_sent", "won", "lost"] as const;
 export const Stage = z.enum(STAGES);
@@ -70,7 +75,9 @@ export const ProspectList = z.object({
     sponsor_type: z.enum(["money", "in-kind", "both"]),
     why_fit: text(800).describe("Specific to this event, resting on the sources."),
     source_urls: z.array(SourceUrl).min(1).max(5),
-  })).min(1).max(25),
+    package_fit: z.string().trim().max(60).optional()
+      .describe("The name of the approved package this company fits best (from get_event's packages), if the event has packages."),
+  })).min(1).max(MAX_PROSPECTS_PER_LIST),
   not_included: z.array(text(600)).max(20).describe("Companies considered but left out, and why.").optional(),
 });
 
@@ -86,11 +93,56 @@ export const FactSheet = z.object({
   unknowns: z.array(text(800)).max(20).describe("What you looked for and could not find. Never guess instead."),
   angle_for_this_event: text(1500).describe("Why this company should sponsor this event, in their terms."),
   angle_source_urls: z.array(SourceUrl).max(10),
+  package_fit: z.string().trim().max(60).optional()
+    .describe("The name of the approved package this company fits best, judged from the research, if the event has packages."),
 });
 
 export const ProspectAngle = z.object({
   angle: text(1500),
   source_urls: z.array(SourceUrl).max(10),
+  package_fit: z.string().trim().max(60).optional().describe("The approved package this company fits best, if the event has packages."),
+});
+
+/** Where a number in the packages comes from: never invented. */
+const NumberSource = z.enum(["event brief", "organizer"]);
+
+export const SponsorshipPackages = z.object({
+  mode: z.enum(["draft", "review"]).describe('"draft" for the first version (after the brief); "review" when updating it from what the research found.'),
+  basis: z.object({
+    total_ask_egp: z.number().nonnegative().optional().describe("The money the event needs from sponsors, from the brief or the organizer."),
+    unit_costs: z.array(z.object({
+      item: text(120).describe('e.g. "one Ramadan pack", "printing 8,000 bags"'),
+      cost_egp: z.number().nonnegative(),
+      source: NumberSource,
+    })).max(15).describe("The real costs the prices are worked out from."),
+  }),
+  packages: z.array(z.object({
+    name: text(60).describe('e.g. "Title partner", "Gold", "In-kind: rice and oil"'),
+    kind: z.enum(["money", "in_kind", "mixed"]),
+    amount_egp: z.number().nonnegative().optional().describe("The money part, if any."),
+    in_kind: z.array(z.object({
+      item: text(120),
+      quantity: text(80),
+      value_egp: z.number().nonnegative().optional().describe("Its value, worked out from unit_costs, if known."),
+    })).max(10).default([]),
+    slots: z.number().int().min(1).max(50).describe("How many sponsors can take this package."),
+    floor_egp: z.number().nonnegative().optional()
+      .describe("The lowest money amount the team accepts when a deck adapts this package. Leave out if it can't go lower."),
+    for_sponsor_types: z.array(text(80)).max(6).describe('Who it is made for, e.g. "banks", "food producers".'),
+    benefits: z.array(z.object({
+      text: text(250),
+      needs_confirmation: z.boolean().default(false).describe("True if the team must confirm it can deliver this."),
+    })).min(1).max(15),
+    why_this_price: text(600).describe("How the amount or value follows from the costs and the benefits."),
+  })).min(1).max(12),
+  covers_ask: text(800).describe("How the packages together cover the ask, with the sum, without overselling limited benefits."),
+  rules: z.array(text(300)).max(10).describe("Exclusivity (e.g. one bank only) and which packages can be combined."),
+  assumptions: z.array(text(400)).max(15).describe("Anything the organizer didn't give and you had to assume. Prices never rest on a guessed cost."),
+  changes: z.array(z.object({
+    change: text(300),
+    reason: text(600).describe("What the research or the discussions showed."),
+    source_urls: z.array(SourceUrl).max(5),
+  })).max(15).optional().describe("Review mode only: what changed from the approved packages, and why."),
 });
 
 /**
@@ -131,7 +183,9 @@ export const PersonalizedDeck = z.object({
     answer: text(600),
   })).max(5),
   package: z.object({
-    name: text(80).describe("The tier offered, from the brief, or a custom name."),
+    name: text(80).describe("The package offered to this company."),
+    based_on: z.string().trim().max(60).optional()
+      .describe("The name of the approved package this adapts (from the event's packages). Leave out only for a custom package the user asked for."),
     amount_egp: z.number().nonnegative().optional(),
     in_kind: z.array(text(200)).max(10).describe("Goods or services they could give instead of, or as well as, money."),
     benefits: z.array(text(250)).min(1).max(12).describe("What they get, adjusted to what they asked for."),
@@ -175,6 +229,7 @@ export const DRAFT_SCHEMAS = {
   prospect_angle: ProspectAngle,
   general_pitch: GeneralPitch,
   personalized_deck: PersonalizedDeck,
+  sponsorship_packages: SponsorshipPackages,
 } as const;
 export type DraftKind = keyof typeof DRAFT_SCHEMAS;
 
@@ -191,8 +246,9 @@ export function checkDraft(kind: DraftKind, payload: unknown): { ok: true; value
     return { ok: false, error: `The ${kind} is not in the right format: ${issues}` };
   }
   const json = JSON.stringify(parsed.data);
-  if (new TextEncoder().encode(json).length > MAX_PAYLOAD_BYTES) {
-    return { ok: false, error: `The ${kind} is too long (over ${MAX_PAYLOAD_BYTES / 1000} KB). Shorten it.` };
+  const maxBytes = MAX_BYTES_BY_KIND[kind] ?? MAX_PAYLOAD_BYTES;
+  if (new TextEncoder().encode(json).length > maxBytes) {
+    return { ok: false, error: `The ${kind} is too long (over ${maxBytes / 1000} KB). Shorten it.` };
   }
   // Source links are full of digits (article ids), so they skip the phone
   // check, but an email or a WhatsApp chat link in one is still a contact.

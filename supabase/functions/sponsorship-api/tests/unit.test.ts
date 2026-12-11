@@ -203,3 +203,24 @@ Deno.test("event theme: hex colors only", () => {
   assert(!checkDraft("personalized_deck", { ...deck, theme: { ...theme, primary: "navy" } }).ok);
   assert(!checkDraft("personalized_deck", { ...deck, theme: { ...theme, primary: "#0E1A3B;background:url(x)" } }).ok);
 });
+
+Deno.test("packages: numbers come from the brief or the organizer; benefits required", () => {
+  const packages = {
+    mode: "draft",
+    basis: { total_ask_egp: 100000, unit_costs: [{ item: "pack", cost_egp: 420, source: "organizer" }] },
+    packages: [{ name: "Gold", kind: "money", amount_egp: 42000, slots: 2, for_sponsor_types: ["banks"], benefits: [{ text: "Logo" }], why_this_price: "100 x 420" }],
+    covers_ask: "2 x 42,000", rules: [], assumptions: [],
+  };
+  assert(checkDraft("sponsorship_packages", packages).ok);
+  assert(!checkDraft("sponsorship_packages", { ...packages, basis: { unit_costs: [{ item: "pack", cost_egp: 420, source: "my estimate" }] } }).ok);
+  assert(!checkDraft("sponsorship_packages", { ...packages, packages: [{ ...packages.packages[0], benefits: [] }] }).ok);
+  assert(!checkDraft("sponsorship_packages", { ...packages, rules: ["Call the CSR head on 0101 234 5678"] }).ok);
+});
+
+Deno.test("prospect lists hold up to 60 companies", () => {
+  const one = { name: "C", domain: "c.com.eg", sector: "Banking", fit_score: 4, previously_sponsored: false, sponsor_type: "money",
+    why_fit: "Runs Ramadan campaigns across Egypt every year, with food boxes and employee volunteering days", source_urls: ["https://example.com/a-long-article-path/2026/ramadan"] };
+  const list = (n: number) => ({ prospects: Array.from({ length: n }, (_, i) => ({ ...one, domain: `c${i}.com.eg` })) });
+  assert(checkDraft("prospect_list", list(60)).ok, JSON.stringify(checkDraft("prospect_list", list(60))));
+  assert(!checkDraft("prospect_list", list(61)).ok);
+});

@@ -26,7 +26,10 @@ it to the user and carry on with their request.
 
 Call `list_events`, confirm the event with the user, then `get_event`. The pitch is
 built on the **approved brief**: if `brief` is empty, stop and tell the user to get
-the brief approved first (`/event-brief`). If `pitch` is already there, you are
+the brief approved first (`/event-brief`). It sells the **approved packages**
+(`packages`). If there are none, suggest `/sponsorship-packages` first; if the user
+wants to go on anyway, or already asked you to just do it, use the brief's tiers and
+say in your report that packages are missing. If `pitch` is already there, you are
 revising it: ask what should change.
 
 Call `get_latest_draft` (kind `general_pitch`). If the last draft was **rejected**,
@@ -50,8 +53,10 @@ sponsor or a result. If there's little proof, keep the list short; that's fine.
 - **summary**: one paragraph: what the event is, who it helps, why sponsoring it
   matters. Plain words, no charity clichés ("make a difference").
 - **the_need**: who the event helps and why it's needed.
-- **what_sponsors_get**: from the brief's tiers, audience and reach. Don't promise
-  anything the brief doesn't offer.
+- **what_sponsors_get**: from the approved packages (money tiers and in-kind
+  options, with what each gets), or the brief's tiers if there are no packages, plus
+  the audience and reach. Don't promise anything they don't offer. Benefits marked
+  `needs_confirmation` aren't promised until the team confirms them.
 - **call_to_action**: what we ask a company to do next (a 20-minute call, a meeting).
 - **outreach_email**: a short first-contact email (under 180 words). Mark what the
   team fills per company in square brackets: `[Company]`, `[their CSR focus]`,

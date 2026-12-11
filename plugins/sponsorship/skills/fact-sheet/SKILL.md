@@ -79,6 +79,11 @@ should sponsor **this event**, in terms of what they care about (their stated CS
 focus, their audience, their past giving). Cite the sources it relies on. This is
 the opening argument the team will use on the first call.
 
+If the event has approved `packages` (in `get_event`), also set `package_fit`: the
+package (exact name) this company fits best given what you found (what they fund, in
+kind or money, how much). It can differ from the prospect list's guess; say why in
+the angle if it does.
+
 ## Step 4: Save
 
 For a researched company call `save_fact_sheet` (the angle goes in

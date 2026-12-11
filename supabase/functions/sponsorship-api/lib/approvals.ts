@@ -61,10 +61,14 @@ function archivedError(domain: string): InputError {
   return new InputError(`${domain} is archived in the library. Restore it there first if the team wants to approach it again, or reject this draft.`);
 }
 
-async function setAngle(tx: Tx, eventId: string, companyId: string, angle: string): Promise<void> {
+async function setAngle(tx: Tx, eventId: string, companyId: string, angle: string, packageFit = ""): Promise<void> {
+  // A sheet or angle without a package_fit keeps the one the list gave.
   await tx`
-    insert into sp_prospects (event_id, company_id, angle) values (${eventId}, ${companyId}, ${angle})
-    on conflict (event_id, company_id) do update set angle = excluded.angle, updated_at = now()`;
+    insert into sp_prospects (event_id, company_id, angle, package_fit) values (${eventId}, ${companyId}, ${angle}, ${packageFit})
+    on conflict (event_id, company_id) do update set
+      angle = excluded.angle,
+      package_fit = case when excluded.package_fit = '' then sp_prospects.package_fit else excluded.package_fit end,
+      updated_at = now()`;
 }
 
 export async function approveDraft(
@@ -102,11 +106,12 @@ export async function approveDraft(
         if (company.archived) { skipped.push(domain); continue; }
         const companyId = company.id;
         await tx`
-          insert into sp_prospects (event_id, company_id, fit_score, why_fit, sponsor_type)
-          values (${draft.event_id}, ${companyId}, ${p.fit_score}, ${p.why_fit}, ${p.sponsor_type})
+          insert into sp_prospects (event_id, company_id, fit_score, why_fit, sponsor_type, package_fit)
+          values (${draft.event_id}, ${companyId}, ${p.fit_score}, ${p.why_fit}, ${p.sponsor_type}, ${p.package_fit ?? ""})
           on conflict (event_id, company_id) do update set
-            fit_score = excluded.fit_score, why_fit = excluded.why_fit,
-            sponsor_type = excluded.sponsor_type, updated_at = now()`;
+            fit_score = excluded.fit_score, why_fit = excluded.why_fit, sponsor_type = excluded.sponsor_type,
+            package_fit = case when excluded.package_fit = '' then sp_prospects.package_fit else excluded.package_fit end,
+            updated_at = now()`;
       }
       const added = seen.size - skipped.length;
       message = `Approved ${added} prospects${removed ? ` (${removed} removed)` : ""}.` +
@@ -123,21 +128,25 @@ export async function approveDraft(
       const company = await approveCompany(tx, { name: payload.company, domain, sector: payload.sector });
       if (company.archived) throw archivedError(domain);
       const companyId = company.id;
-      const { angle_for_this_event, angle_source_urls: _urls, ...facts } = payload;
+      // The angle and package fit belong to this event, not to the library sheet.
+      const { angle_for_this_event, angle_source_urls: _urls, package_fit: _fit, ...facts } = payload;
       // id = draft id: a retried approval cannot add a second sheet.
       await tx`
         insert into sp_fact_sheets (id, company_id, sheet, verified_by, stale_after)
         values (${draft.id}, ${companyId}, ${tx.json({ ...facts, domain })}, ${caller.email},
                 now() + make_interval(days => ${staleDays}))
         on conflict (id) do nothing`;
-      await setAngle(tx, draft.event_id, companyId, angle_for_this_event);
+      await setAngle(tx, draft.event_id, companyId, angle_for_this_event, payload.package_fit ?? "");
       message = `Approved the fact sheet for ${domain}. It stays current for ${staleDays} days.`;
     } else if (kind === "prospect_angle") {
       if (!draft.company_id) throw new InputError("This angle is not linked to a company.");
       const [company] = await tx`select domain, archived from sp_companies where id = ${draft.company_id}`;
       if (company?.archived) throw archivedError(company.domain);
-      await setAngle(tx, draft.event_id, draft.company_id, payload.angle);
+      await setAngle(tx, draft.event_id, draft.company_id, payload.angle, payload.package_fit ?? "");
       message = "Approved the angle.";
+    } else if (kind === "sponsorship_packages") {
+      await tx`update sp_events set packages = ${tx.json(payload)} where id = ${draft.event_id}`;
+      message = payload.mode === "review" ? "Approved the updated packages." : "Approved the packages.";
     } else if (kind === "general_pitch") {
       await tx`update sp_events set pitch = ${tx.json(payload)} where id = ${draft.event_id}`;
       message = "Approved the general pitch.";
