@@ -42,6 +42,10 @@ Fact sheets are shared across events. For each company call `get_fact_sheet`.
 
 - **Found and not `stale`:** do not research the company again. Write only the angle
   for this event (Step 3) and save it with `save_prospect_angle`.
+- **Found, not `stale`, but no `public_contacts`** (sheets from before contacts were
+  collected), or the user asks to add the contacts: research only "How to reach them"
+  (Step 2), then save the **whole library sheet unchanged** plus the contacts and this
+  event's angle with `save_fact_sheet`. It goes to a Head as a fact sheet update.
 - **Found but `stale`:** research again (Step 2). Keep anything from the old sheet
   you can still confirm, with its source.
 - **Not found:** research (Step 2).
@@ -109,7 +113,8 @@ the angle if it does.
 
 For a researched company call `save_fact_sheet` (the angle goes in
 `angle_for_this_event`). For a library company with a current sheet call
-`save_prospect_angle`. The tools' input formats are the exact formats; follow them.
+`save_prospect_angle`, unless you are adding its contacts (Step 1): then
+`save_fact_sheet`. The tools' input formats are the exact formats; follow them.
 If a tool returns an error, fix what it says and save again.
 
 ## Step 5: Batches

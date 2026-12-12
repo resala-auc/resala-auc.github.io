@@ -207,6 +207,13 @@ Deno.test({ name: "Full flow: brief -> list -> fact sheet -> update, with approv
   const bm = (await tool(token, "get_event", { event_slug: slug })).value.prospects.find((p: { domain: string }) => p.domain === "banquemisr.com");
   assertEquals(bm.angle, "New angle");
 
+  // A current sheet from before contacts were kept can be updated with them.
+  await sql`update sp_fact_sheets set sheet = sheet - 'public_contacts'`;
+  const fsReach = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: { ...sheet("banquemisr.com"), public_contacts: reachBM } });
+  assertEquals(fsReach.value.kind, "fact_sheet");
+  assertStringIncludes(fsReach.value.message, "adds how to reach them");
+  await rejectDraft(sql, head, fsReach.value.draft_id, "Not now");
+
   // ...but a stale one is researched again.
   await sql`update sp_fact_sheets set stale_after = now() - interval '1 day'`;
   const fs3 = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: sheet("banquemisr.com") });

@@ -233,7 +233,10 @@ export async function saveFactSheet(sql: Sql, caller: Caller, slug: string, shee
     checkPackageFit(event, value.package_fit, value.domain);
     const companyId = await companyFor(tx, value.company, value.domain, value.sector);
     const current = await getFactSheet(tx, value.domain);
-    if (current && !current.stale) {
+    // A current sheet is reused (angle only), unless this one adds the contacts
+    // the library sheet doesn't have yet (sheets from before contacts were kept).
+    const addsContacts = value.public_contacts.length > 0 && !(current?.sheet as { public_contacts?: unknown[] } | undefined)?.public_contacts?.length;
+    if (current && !current.stale && !addsContacts) {
       const angle = valid("prospect_angle", {
         angle: value.angle_for_this_event, source_urls: value.angle_source_urls,
         ...(value.package_fit ? { package_fit: value.package_fit } : {}),
@@ -245,7 +248,8 @@ export async function saveFactSheet(sql: Sql, caller: Caller, slug: string, shee
       };
     }
     const id = await insertDraft(tx, caller, "fact_sheet", event.id, companyId, value);
-    return { draft_id: id, kind: "fact_sheet", status: "awaiting_approval", message: `Saved the fact sheet for ${value.domain}. ${PENDING}` };
+    const why = current && !current.stale ? " (an update of the library sheet: it adds how to reach them)" : "";
+    return { draft_id: id, kind: "fact_sheet", status: "awaiting_approval", message: `Saved the fact sheet for ${value.domain}${why}. ${PENDING}` };
   });
 }
 
