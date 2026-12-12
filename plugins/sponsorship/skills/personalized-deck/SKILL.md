@@ -1,6 +1,6 @@
 ---
 name: personalized-deck
-description: Write a pitch deck personalized for one sponsor prospect of a Resala AUC event, from the event's pitch, the company's fact sheet and what the company said in discussions, and save it for a Head to approve; once approved, build it as a designed PowerPoint and upload it to the team's Drive. Use when the user wants a deck, proposal or presentation for a specific company, or the file of a deck a Head approved.
+description: Make the pitch deck for one sponsor prospect of a Resala AUC event, built as designed slides from the event's pitch, the company's fact sheet and what the company said in discussions, and upload it for a Head to approve as slides; approved, it is ready to send. Use when the user wants a deck, proposal or presentation for a specific company, or the file of an older deck a Head approved as text.
 ---
 
 # Personalized deck
@@ -25,9 +25,10 @@ it to the user and carry on with their request.
 
 ## Step 1: Gather
 
-If the user wants the **file** of a deck a Head already approved ("build the deck
-file for Banque Misr"), call `get_prospect` and, if `prospect.deck` is there, go
-straight to **Step 5**.
+If the user wants the **file** of a deck a Head already approved as text, with no
+file yet ("build the deck file for Banque Misr"), call `get_prospect` and, if
+`prospect.deck` is there, go straight to **An approved deck with no file** at the end.
+To change a deck a Head sent back or already approved, use the **update-deck** skill.
 
 1. `list_events`, confirm the event, then `get_event` to find the company among the
    approved prospects (its `domain`). Not there: it must go through `/prospect-list`
@@ -182,41 +183,11 @@ closing.
 words; no charity clichés. Everything on the slides must come from the deck you
 save (fact sheet, pitch, brief, approved packages, discussions): no extra facts.
 
-## Step 3: Preview and save
+## Step 3: Build the slides
 
-**In the Claude app (claude.ai, desktop, phone), show a visual preview** as an
-artifact before saving: one HTML page with one 16:9 card per slide, stacked, drawn
-by the **Design rules** above (load Bebas Neue and Montserrat from Google Fonts). Title
-it "Preview: <company> deck". Logo:
-`https://resala-auc.github.io/sponsorship/resala-logo.png`; if it doesn't load,
-draw a navy circle with "RESALA AUC" in white.
-
-Under the slides, one line: "Preview only. After a Head approves the deck, the
-file is made from the approved version." The preview contains exactly the deck
-you're about to save: no extra facts, no contact details.
-
-**In Claude Code** (no visual preview there), show the deck slide by slide as text.
-
-Either way, say which look it uses (the standard look, or blended with the event's
-colors), and ask if anything is wrong; update the preview when they change something.
-Then call `save_personalized_deck`. The tool's input format is the exact format. If it returns
-an error, fix what it says and save again.
-
-## Step 4: Report
-
-Tell the user the deck is waiting for a Head to approve it in the portal
-(Approvals). Once it's approved, you build the file (Step 5): in this chat if they
-wait, or later when they ask "build the deck file for <company>". The portal's
-**quick plain Google Slides version** link stays as a simple backup (a plainer, fixed layout).
-
-## Step 5: Build the file and upload it (after approval)
-
-**1. Use the approved deck.** Call `get_prospect` and build from `prospect.deck`:
-that is what the Head approved (they may have edited it), never your unapproved
-draft. No `prospect.deck`: it isn't approved yet; stop and say so.
-
-**2. Build the .pptx** with Python and `python-pptx` (`pip install python-pptx` if
-it's missing), following the **Design rules** exactly:
+The Head reviews the **slides themselves**, so build the deck file now, from the deck
+you wrote in Step 2. Build the .pptx with Python and `python-pptx`
+(`pip install python-pptx` if it's missing), following the **Design rules** exactly:
 - Slide size 13.333 × 7.5 in. Set fonts by name, `Bebas Neue` and `Montserrat`:
   Google Slides has both, so the converted deck uses them.
 - Logo: download `https://resala-auc.github.io/sponsorship/resala-logo.png`. If the
@@ -237,31 +208,62 @@ it's missing), following the **Design rules** exactly:
 - Speaker notes are fine for detail that doesn't fit on a slide.
 - File name: `<Company> x Resala AUC - <Event>.pptx`.
 
-**3. Check it by eye.** Convert it to images
-(`soffice --headless --convert-to pdf deck.pptx`, then
+Every fact, number and benefit on the slides must be in the deck content you save in
+Step 5, and nothing else: the slides and the saved content are the same deck.
+
+## Step 4: Check it by eye
+
+Convert it to images (`soffice --headless --convert-to pdf deck.pptx`, then
 `pdftoppm -r 50 -png deck.pdf slide`) and look at **every** slide: text running out
 of its box or off the slide, overlaps, empty or crowded areas, numbers on the wrong
 lines. Fix and check again until it's clean. If Bebas Neue or Montserrat aren't
 installed, the pictures use wider stand-in fonts: text that fits there will fit in
 Slides. If LibreOffice isn't available, say the visual check was skipped.
 
-**4. Upload.** Call `get_deck_upload_link` (this event, this domain; `format`
-`"slides"` unless the user wants a .pptx kept as is). From your code, send the file
-to `upload_url` with **PUT**, the file as the body, and the `content_type` it gives.
-The reply has `deck_url`. The link works once, for 10 minutes: don't show it to the
-user or save it anywhere. Show the user the `deck_url`: the deck is in the event's
-folder in the team's Drive and on the prospect in the portal. Each company has one
-file per event: uploading a fixed version replaces the old one (it goes to Drive's
-trash), so never ask the user to delete duplicates by hand.
+Show the user the slide pictures (or, in Claude Code without pictures, the slides as
+text), say which look it uses (standard, or blended with the event's colors), and ask
+if anything is wrong. Fix what they ask, rebuild and check again.
+
+## Step 5: Save and upload for review
+
+1. Call `save_personalized_deck` with the content on the slides. The tool's input
+   format is the exact format; if it returns an error, fix the deck (slides too) and
+   save again. Keep the `draft_id` it returns.
+2. Call `get_deck_upload_link` (this event, this domain, that `draft_id`; `format`
+   `"slides"` unless the user wants a .pptx kept as is). From your code, send the
+   file to `upload_url` with **PUT**, the file as the body, and the `content_type` it
+   gives. The link works once, for 10 minutes: don't show it to the user or save it
+   anywhere.
 
 **If the upload fails:**
-- *The connection is refused or blocked* (common in the Claude app): give the user
-  the .pptx to download and tell them: drag it into the team's deck folder in
-  Drive; to make uploads automatic, an admin can allow the domain
+- *The connection is refused or blocked* (common in the Claude app): the content is
+  saved, but the Head will see "no slides attached". Give the user the .pptx to
+  download and tell them: to make uploads automatic, an admin allows the domain
   `upnmxdgqdkvgzfwqaicb.supabase.co` for code execution (Settings → Capabilities).
-- *"A newer version of this deck was approved"*: call `get_prospect` again, rebuild
-  from the new `prospect.deck`, and get a new link.
+- *"A Head decided on this deck"* or *"sent this deck back"*: check
+  `get_latest_draft`; if it was sent back, use the **update-deck** skill.
 - *Anything about the Drive folder or the service account:* pass the message on;
   it says what the President has to fix. Offer the file for download meanwhile.
 
-When it's sent to the company, log it with `/log-update` (stage `deck_sent`).
+## Step 6: Report
+
+Tell the user the slides wait in the portal's **Approvals** for a Head. The Head
+looks at the slides themselves:
+- **Approved:** the deck is ready to send. Its link is on the company in the
+  pipeline, in the event's folder in the team's Drive.
+- **Sent back with a comment:** run **`/update-deck`** for this company. Claude
+  reads the comment, fixes the slides and sends them back for approval.
+
+Each company has one deck per event: a new version replaces the old file (it goes to
+Drive's trash), so never ask anyone to delete duplicates by hand. When the deck is
+sent to the company, log it with `/log-update` (stage `deck_sent`).
+
+## An approved deck with no file
+
+Older decks were approved as text first. To make the file of one: call `get_prospect`
+and build from `prospect.deck` (what the Head approved, maybe edited), never from a
+draft. Build and check it as in Steps 3 and 4, then `get_deck_upload_link` (this
+event and domain, no `draft_id`; with no deck pending it is for the approved deck)
+and PUT the file. The reply's `deck_url` is the deck: show it to the user. If it says
+a newer version was saved or approved, build from the newest one instead. The
+portal's **quick plain Google Slides version** link stays as a simple backup.

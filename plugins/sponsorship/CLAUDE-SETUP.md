@@ -82,8 +82,9 @@ Ask two things:
    if there's no field for specific domains, leave it: decks then come as a file to
    drag into Drive. Don't switch to "all domains" just for this.
 5. **Skills.** On the portal's **Connect Claude** page,
-   download the seven skills: `event-brief`, `sponsorship-packages`,
-   `prospect-list`, `fact-sheet`, `general-pitch`, `log-update`, `personalized-deck`. Upload each zip in
+   download the eight skills: `event-brief`, `sponsorship-packages`,
+   `prospect-list`, `fact-sheet`, `general-pitch`, `log-update`, `personalized-deck`,
+   `update-deck`. Upload each zip in
    **Settings → Capabilities → Skills** (don't unzip them).
 6. In a **new chat** (old chats keep the old tools), make sure the **Resala
    sponsorship** connector is switched on (the tools / "+" menu), then go to Step 4.
@@ -131,7 +132,8 @@ Troubleshooting). If anything fails, see Troubleshooting.
 | Research on companies | `fact-sheet` | Every fact has a link; reused across events |
 | The event's pitch and outreach email | `general-pitch` | A Head approves; shows on the event page |
 | "I talked to <company>…" (paste notes or the chat) | `log-update` | Saved straight away, contacts removed |
-| A deck for one company | `personalized-deck` | Preview in the app; a Head approves; then Claude builds the designed file and uploads it to the team's Drive |
+| A deck for one company | `personalized-deck` | Claude builds the designed slides and uploads them; a Head approves the slides; then it's ready to send |
+| "The Head sent the deck back" / "change the deck for <company>" | `update-deck` | Claude applies the comment, rebuilds the slides and sends them back for approval |
 
 In Claude Code the skills are also slash commands (`/event-brief`, `/log-update`, …).
 In the app, just ask in plain words.
@@ -142,9 +144,11 @@ In the app, just ask in plain words.
   are added on the prospect in the portal, where only the team sees them.
 - Every fact needs a source; "couldn't find" is a fine answer, guessing isn't.
 - Decks follow the team's design (navy and gold, from the Back to School × Arrw
-  proposal); share the event's flyer and they pick up its colors too. After a Head
-  approves a deck, ask Claude to "build the deck file for <company>": it lands in the
-  team's Drive and on the prospect in the portal.
+  proposal); share the event's flyer and they pick up its colors too. Claude builds the
+  slides first and a Head approves the slides themselves; if the Head sends a deck back
+  with a comment, ask Claude to "update the deck for <company>" (`update-deck`).
+  Approved decks are in the event's folder in the team's Drive and on the company in
+  the portal.
 
 Finish by suggesting a first real task that fits their role (for a member:
 "log your last sponsor conversation" or "research one company on the pipeline").

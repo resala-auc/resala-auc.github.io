@@ -10,7 +10,7 @@ import { z } from "./deps.ts";
 import { INTERESTS, STAGES } from "./schemas.ts";
 import { decide, describeConnect } from "./oauth.ts";
 import { exportMirror } from "./sheet.ts";
-import { buildDeck, tidyDeckFolder } from "./slides.ts";
+import { buildDeck, finalizeApprovedDeck, tidyDeckFolder } from "./slides.ts";
 import { eventBySlug, listEvents } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
 
@@ -54,7 +54,7 @@ export async function handle(
     /* ----- Approvals ----- */
     case "inbox":
       return await sql`
-        select d.id, d.kind, d.payload, d.created_by, d.created_at, e.slug as event_slug, e.title as event_title,
+        select d.id, d.kind, d.payload, d.file_url, d.file_at, d.created_by, d.created_at, e.slug as event_slug, e.title as event_title,
                c.domain, c.name as company,
                (select verified_at from sp_fact_sheets f where f.company_id = d.company_id
                 order by verified_at desc limit 1) as library_verified_at,
@@ -67,7 +67,17 @@ export async function handle(
         order by d.created_at limit 100`;
     case "approve": {
       const input = parse(z.object({ id: Id, payload: z.unknown().optional(), remove: z.array(z.number().int().min(0)).max(100).optional() }), body);
-      return await approveDraft(sql, caller, input.id, { payload: input.payload, remove: input.remove }, staleDays());
+      const result = await approveDraft(sql, caller, input.id, { payload: input.payload, remove: input.remove }, staleDays());
+      if (result.deck_file) {
+        // The reviewed slides become the deck file: final name, event folder, older copies trashed.
+        // The link stays the same, so a Drive hiccup here doesn't undo the approval.
+        try { await finalizeApprovedDeck(result.deck_file); } catch (error) {
+          console.error("Couldn't finish the approved deck in Drive:", error);
+          result.message += " (Couldn't rename it in Drive; the link works. A Head can run Tidy the decks folder.)";
+        }
+        delete result.deck_file;
+      }
+      return result;
     }
     case "reject": {
       const input = parse(z.object({ id: Id, reason: z.string().max(1000) }), body);

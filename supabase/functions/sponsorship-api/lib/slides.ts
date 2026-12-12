@@ -362,6 +362,11 @@ export function deckFileName(company: string, eventTitle: string): string {
   return `${company} × Resala AUC: ${eventTitle}`.slice(0, 200);
 }
 
+/** The name of a deck file waiting for a Head's review. */
+export function deckReviewName(company: string, eventTitle: string): string {
+  return `${deckFileName(company, eventTitle).slice(0, 180)} (for review)`;
+}
+
 /** A value inside a Drive search, quoted. */
 const quoted = (v: string) => `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 
@@ -431,20 +436,44 @@ export async function tidyDeckFolder(
   const result = { moved: 0, trashed: 0, skipped: 0 };
   const folders = new Map<string, string>();
   for (const d of decks) {
-    const id = driveFileId(d.deck_url);
-    if (!id) { result.skipped++; continue; }
-    let folder = folders.get(d.title);
-    if (!folder) { folder = await eventFolder(token, root, d.title); folders.set(d.title, folder); }
-    let parents: string[] = [];
-    try {
-      parents = (await google(token, `${DRIVE}/${encodeURIComponent(id)}?supportsAllDrives=true&fields=parents,trashed`)).parents ?? [];
-    } catch { result.skipped++; continue; } // gone, or outside the team's Drive
-    const name = deckFileName(d.company, d.title);
-    if (!parents.includes(folder)) {
-      await drivePatch(token, id, `&addParents=${encodeURIComponent(folder)}&removeParents=${encodeURIComponent(parents.join(","))}`, { name });
-      result.moved++;
-    }
-    result.trashed += await trashOlderCopies(token, id, name, [folder, root]);
+    const r = await placeDeck(token, root, d, folders);
+    if (r === null) { result.skipped++; continue; }
+    result.moved += r.moved ? 1 : 0;
+    result.trashed += r.trashed;
   }
   return result;
+}
+
+/**
+ * Makes one deck file the company's deck for the event: named as the final
+ * deck, in the event's folder, with older copies in the trash. null if the
+ * file can't be found.
+ */
+async function placeDeck(
+  token: string, root: string, d: { company: string; title: string; deck_url: string }, folders = new Map<string, string>(),
+): Promise<{ moved: boolean; trashed: number } | null> {
+  const id = driveFileId(d.deck_url);
+  if (!id) return null;
+  let folder = folders.get(d.title);
+  if (!folder) { folder = await eventFolder(token, root, d.title); folders.set(d.title, folder); }
+  let file: Row;
+  try {
+    file = await google(token, `${DRIVE}/${encodeURIComponent(id)}?supportsAllDrives=true&fields=name,parents,trashed`);
+  } catch { return null; } // gone, or outside the team's Drive
+  const parents: string[] = file.parents ?? [];
+  const name = deckFileName(d.company, d.title);
+  const moved = !parents.includes(folder);
+  if (moved) {
+    await drivePatch(token, id, `&addParents=${encodeURIComponent(folder)}&removeParents=${encodeURIComponent(parents.join(","))}`, { name, trashed: false });
+  } else if (file.name !== name || file.trashed) {
+    await drivePatch(token, id, "", { name, trashed: false });
+  }
+  return { moved, trashed: await trashOlderCopies(token, id, name, [folder, root]) };
+}
+
+/** After a Head approves a deck's slides: the reviewed file becomes the deck (renamed, older copies trashed). */
+export async function finalizeApprovedDeck(d: { company: string; title: string; deck_url: string }, root = deckFolder()): Promise<void> {
+  if (!root) return;
+  const token = await googleAccessToken(["https://www.googleapis.com/auth/drive"]);
+  await placeDeck(token, root, d);
 }

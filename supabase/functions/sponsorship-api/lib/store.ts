@@ -109,7 +109,7 @@ export async function getLatestDraft(sql: Sql, kind: DraftKind, slug: string, do
   const company = domain ? normalizeDomain(domain) : null;
   const [row] = await sql`
     select d.id, d.kind, d.status, d.reject_reason, d.created_by, d.created_at, d.reviewed_by, d.reviewed_at,
-           d.payload, d.approved_payload
+           d.payload, d.approved_payload, d.file_url
     from sp_drafts d left join sp_companies c on c.id = d.company_id
     where d.kind = ${kind} and d.event_id = ${event.id}
       and ${company === null ? sql`d.company_id is null` : sql`c.domain = ${company}`}
@@ -290,7 +290,7 @@ export async function saveSponsorshipPackages(sql: Sql, caller: Caller, slug: st
   });
 }
 
-/** A deck written for one approved prospect. After approval, the portal makes it into Google Slides. */
+/** A deck written for one approved prospect. Its slide file is uploaded next (get_deck_upload_link) for the Head to review. */
 export async function savePersonalizedDeck(sql: Sql, caller: Caller, slug: string, domain: string, deck: unknown): Promise<Saved> {
   requireRole(caller, "member", "save drafts");
   const value = valid("personalized_deck", deck);
@@ -315,7 +315,7 @@ export async function savePersonalizedDeck(sql: Sql, caller: Caller, slug: strin
       where p.event_id = ${event.id} and c.domain = ${key}`;
     if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
     const id = await insertDraft(tx, caller, "personalized_deck", event.id, prospect.company_id, value);
-    return { draft_id: id, status: "awaiting_approval", message: `Saved the deck for ${key}. ${PENDING} Then the owner or a Head makes it into Google Slides from the pipeline.` };
+    return { draft_id: id, status: "awaiting_approval", message: `Saved the deck content for ${key}. Now upload the slide file built from exactly this content: get_deck_upload_link with this draft_id. The Head reviews the slides in the portal's Approvals; once approved, the deck is ready to send.` };
   });
 }
 

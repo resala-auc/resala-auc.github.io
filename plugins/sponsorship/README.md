@@ -16,14 +16,16 @@ https://resala-auc.github.io/sponsorship/
 | `/fact-sheet` | Writes a fully sourced fact sheet on each approved company, plus the angle for this event. Reuses the shared library when a sheet is still current |
 | `/general-pitch` | Writes the event's pitch (the story, what sponsors get, proof) and a first-contact email |
 | `/log-update` | Logs a call, meeting or WhatsApp chat with a sponsor: what they care about, their objections and asks, and the next step (contact details are never saved) |
-| `/personalized-deck` | Writes a deck for one company from the pitch, its fact sheet and what it said in discussions, with a visual preview in the Claude app. After approval, Claude builds the designed PowerPoint and uploads it to the team's Drive (as Google Slides) |
+| `/personalized-deck` | Makes the deck for one company from the pitch, its fact sheet and what it said in discussions: Claude builds the designed slides and uploads them for a Head to review as slides. Approved, the deck is ready to send (Google Slides in the event's Drive folder) |
+| `/update-deck` | Fixes a deck after a Head's comment (or changes an approved one), rebuilds the slides and sends them back for approval |
 
 How it flows: `/event-brief` → Head approves → `/sponsorship-packages` → Head
 approves → `/prospect-list` → Head approves (unticks weak ones) → `/fact-sheet` →
 Head checks sources and approves → (optional) `/sponsorship-packages` again to
 review the packages against the research → `/general-pitch` → Head approves → the team reaches out and logs each conversation
-with `/log-update` → `/personalized-deck` → Head approves → Claude builds the deck file
-and uploads it ("build the deck file for <company>") → send it, and log it (`deck_sent`).
+with `/log-update` → `/personalized-deck` (Claude builds the slides) → Head approves the
+slides, or sends them back with a comment → `/update-deck` → approved: ready to send →
+send it, and log it (`deck_sent`).
 
 ## Two ways to connect
 
@@ -78,7 +80,7 @@ new one. Connections last 90 days; lost a laptop? Revoke its connection there.
 3. Click **Connect**. The portal opens: sign in with Google and click **Allow**.
 4. Download the skills from the portal's **Connect Claude** page (event-brief,
    sponsorship-packages, prospect-list, fact-sheet, general-pitch, log-update,
-   personalized-deck) and upload each in **Settings →
+   personalized-deck, update-deck) and upload each in **Settings →
    Capabilities → Skills**. Then ask Claude things like "build a prospect list for
    Ramadan Packs 2027".
 

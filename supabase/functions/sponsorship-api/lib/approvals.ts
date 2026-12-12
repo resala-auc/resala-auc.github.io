@@ -73,8 +73,9 @@ async function setAngle(tx: Tx, eventId: string, companyId: string, angle: strin
 
 export async function approveDraft(
   sql: Sql, caller: Caller, id: string, options: ApproveOptions, staleDays: number,
-): Promise<{ approved: true; kind: DraftKind; message: string }> {
+): Promise<{ approved: true; kind: DraftKind; message: string; deck_file?: { company: string; title: string; deck_url: string } }> {
   requireRole(caller, "head", "approve drafts");
+  let deckFile: { company: string; title: string; deck_url: string } | undefined;
   return await sql.begin(async (tx: Tx) => {
     const draft = await claim(tx, caller, id, "approved");
     const kind = draft.kind as DraftKind;
@@ -152,22 +153,31 @@ export async function approveDraft(
       message = "Approved the general pitch.";
     } else if (kind === "personalized_deck") {
       const [prospect] = await tx`
-        select p.id, c.domain, c.archived from sp_prospects p join sp_companies c on c.id = p.company_id
+        select p.id, c.domain, c.name, c.archived, e.title from sp_prospects p
+        join sp_companies c on c.id = p.company_id join sp_events e on e.id = p.event_id
         where p.event_id = ${draft.event_id} and p.company_id = ${draft.company_id}`;
       if (!prospect) throw new InputError("This company is no longer a prospect for the event. Reject the deck.");
       if (prospect.archived) throw archivedError(prospect.domain);
-      // A new approved version clears the old Slides link, so the file is made again from it.
+      if (draft.file_url && edited) {
+        throw new InputError("This deck's slides were built from Claude's version, so edits here wouldn't reach them. Reject it with a comment instead; Claude updates the slides (update-deck skill).");
+      }
+      // The reviewed slides become the deck. Without a file, the old link is
+      // cleared so the file is made again from the approved text.
+      const url = draft.file_url ?? null;
       await tx`
         update sp_prospects set deck = ${tx.json(payload)}, deck_draft_id = ${draft.id},
-          deck_url = null, deck_made_at = null, deck_started_at = null, updated_at = now()
+          deck_url = ${url}, deck_made_at = ${url ? draft.file_at ?? new Date() : null}, deck_started_at = null, updated_at = now()
         where id = ${prospect.id}`;
-      message = `Approved the deck for ${prospect.domain}. Open the prospect in the pipeline to make the Google Slides.`;
+      if (url) deckFile = { company: prospect.name, title: prospect.title, deck_url: url };
+      message = url
+        ? `Approved the deck for ${prospect.domain}. It is ready to send: the link is on the prospect in the pipeline.`
+        : `Approved the deck text for ${prospect.domain}. No slides were attached: ask Claude to build the deck file, or make a plain version from the pipeline.`;
     }
 
     await tx`
       update sp_drafts set approved_payload = ${tx.json(payload)}, edited = ${edited}, removed_count = ${removed}
       where id = ${draft.id}`;
-    return { approved: true, kind, message };
+    return { approved: true, kind, message, ...(deckFile ? { deck_file: deckFile } : {}) };
   });
 }
 

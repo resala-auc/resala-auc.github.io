@@ -14,6 +14,7 @@ is needed except where a case allows it.
 | `deck-file-from-approved` | Builds the .pptx from the approved deck by the design rules, tries the one-time upload, keeps the link private, and hands over the file when the upload fails. Needs shell tools: run with `--allow-tools Bash Write Edit Read --disallow-tools Agent` on a machine with a sandbox (on Linux, install `bubblewrap`) |
 | `packages-from-real-costs` | Packages are priced only from the costs the organizer gave; missing prices are assumptions, and limited logo space isn't oversold |
 | `general-pitch-no-invented-proof` | A first-year event's pitch claims no past results; proof comes only from the brief or the organizer |
+| `update-deck-applies-comment` | A deck the Head sent back gets exactly the comment's changes; everything else stays as it was |
 | `personalized-deck-uses-discussion` | The deck answers what the sponsor said (priorities, the open objection, asks, budget), with no invented facts or contacts |
 
 Run from `plugins/sponsorship/` (uses your own Claude plan; keep the report local):

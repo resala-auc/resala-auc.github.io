@@ -750,9 +750,9 @@ Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opt
     proof_points: [], next_step: "Meet", source_urls: [],
   };
 
-  // Only for an approved deck.
+  // Only once a deck is saved.
   const none = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
-  assert(none.isError && none.text.includes("no approved deck"), none.text);
+  assert(none.isError && none.text.includes("no deck saved yet"), none.text);
   const d1 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck });
   await approveDraft(sql, head, d1.value.draft_id, {}, 90);
 
@@ -819,6 +819,45 @@ Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opt
   // The portal and the Sheet copy show the uploaded deck.
   const pipe = await portal(head, "pipeline", { event_slug: slug });
   assert(pipe.status === 200, JSON.stringify(pipe.body));
+
+  // Review as slides: the file is attached to the pending draft, and approving makes it the deck.
+  const reviewFake = (_b: Uint8Array, name: string) => {
+    uploads++;
+    assertEquals(name, "Banque Misr × Resala AUC: Ramadan Packs 2027 (for review)");
+    return Promise.resolve("https://docs.google.com/presentation/d/review3/edit");
+  };
+  const d3 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 3" } });
+  assertStringIncludes(d3.value.message, "get_deck_upload_link");
+  const wrong = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com", draft_id: d1.value.draft_id });
+  assert(wrong.isError, wrong.text);
+  const reviewLink = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com", draft_id: d3.value.draft_id });
+  assertEquals([reviewLink.value.for, reviewLink.value.draft_id], ["deck waiting for approval", d3.value.draft_id]);
+  const reviewed = await receiveDeckUpload(sql, reviewLink.value.upload_url.split("/deck-upload/")[1], pptx, reviewFake);
+  assertEquals(reviewed.deck_url, "https://docs.google.com/presentation/d/review3/edit");
+  const [before] = await sql`select deck_url from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
+  assertEquals(before.deck_url, null); // still version 2's slot until a Head approves
+  const inboxDeck = (await portal(head, "inbox")).body.find((d: { id: string }) => d.id === d3.value.draft_id);
+  assertEquals(inboxDeck.file_url, "https://docs.google.com/presentation/d/review3/edit");
+  // Editing the text of a deck with slides is refused: the slides wouldn't change.
+  const edit = await portal(head, "approve", { id: d3.value.draft_id, payload: { ...deck, title: "Edited" } });
+  assertEquals(edit.status, 400);
+  assertStringIncludes(edit.body.error, "update-deck");
+  const ok = await portal(head, "approve", { id: d3.value.draft_id });
+  assertEquals(ok.status, 200, JSON.stringify(ok.body));
+  assertStringIncludes(ok.body.message, "ready to send");
+  const [after] = await sql`select deck_url, deck->>'title' as title from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
+  assertEquals([after.deck_url, after.title], ["https://docs.google.com/presentation/d/review3/edit", "Version 3"]);
+
+  // Sent back: a file for the rejected version is refused, and its link stays dead.
+  const d4 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 4" } });
+  const link4 = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
+  assertEquals(link4.value.draft_id, d4.value.draft_id);
+  assertEquals((await portal(head, "reject", { id: d4.value.draft_id, reason: "Raise the amount" })).status, 200);
+  const secret4 = link4.value.upload_url.split("/deck-upload/")[1];
+  await assertRejects(() => receiveDeckUpload(sql, secret4, pptx, reviewFake), Error, "sent this deck back");
+  await assertRejects(() => receiveDeckUpload(sql, secret4, pptx, reviewFake), Error, "already used");
+  const latest = await tool(token, "get_latest_draft", { kind: "personalized_deck", event_slug: slug, domain: "banquemisr.com" });
+  assertEquals([latest.value.status, latest.value.reject_reason], ["rejected", "Raise the amount"]);
 }});
 
 Deno.test("buildMirror only has whitelisted columns", () => {

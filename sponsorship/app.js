@@ -27,7 +27,7 @@ const DECK_LABEL = { none: "No deck yet", pending: "Deck waiting approval", appr
 const KIND_LABEL = { event_brief: "Event brief", prospect_list: "Prospect list", fact_sheet: "Fact sheet", prospect_angle: "Angle", general_pitch: "General pitch", personalized_deck: "Deck", sponsorship_packages: "Packages" };
 const RANK = { viewer: 0, member: 1, head: 2, admin: 3 };
 // Skills offered as downloads for the Claude app (built into skills/*.zip).
-const SKILLS = ["event-brief", "sponsorship-packages", "prospect-list", "fact-sheet", "general-pitch", "log-update", "personalized-deck"];
+const SKILLS = ["event-brief", "sponsorship-packages", "prospect-list", "fact-sheet", "general-pitch", "log-update", "personalized-deck", "update-deck"];
 
 /* ---------- Safe HTML: everything interpolated is escaped unless it is already Safe ---------- */
 class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -409,7 +409,14 @@ function draftDetails(d) {
     return html`<p class="small muted">Check the prices against the real costs, and that the team can deliver every benefit marked “confirm”.</p>${packagesBody(p)}`;
   }
   if (d.kind === "personalized_deck") {
-    return html`<p class="small muted">Once approved, ask Claude to build the deck file; it then shows in the pipeline.</p>${deckBody(p)}`;
+    if (!d.file_url) {
+      return html`<p class="notice">No slides attached: Claude couldn't upload the file. Approving keeps the text; then ask Claude to build the deck file. Or reject and ask for the slides.</p>${deckBody(p)}`;
+    }
+    return html`
+      ${slidesPreview(d.file_url, `Slides for ${d.company}`)}
+      <p class="row-actions" style="margin-top:8px"><a class="btn btn-navy" href="${safeUrl(d.file_url)}" target="_blank" rel="noopener noreferrer">Open the slides ↗</a>
+        <span class="small muted">Approve and the deck is ready to send. Something to change? Reject with a comment: Claude updates the slides (<code>/update-deck</code>).</span></p>
+      <details class="small"><summary>The deck's text and sources</summary>${deckBody(p)}</details>`;
   }
   if (d.kind === "prospect_angle") {
     return html`<p><strong>Angle for ${d.event_title}</strong><br>${p.angle}</p>${p.package_fit ? html`<p class="small"><strong>Fits package</strong>: ${p.package_fit}</p>` : ""}${(p.source_urls ?? []).map((u) => html`${link(u)}<br>`)}
@@ -432,6 +439,17 @@ function draftDetails(d) {
     ${themeLine(p.theme, "Event design")}`;
 }
 
+// A look at the slides inside the page (Google shows it to people in the team's Shared Drive).
+function slidesPreview(url, title) {
+  const id = /\/d\/([A-Za-z0-9_-]{10,})/.exec(url)?.[1];
+  if (!id) return "";
+  const src = url.includes("/presentation/")
+    ? `https://docs.google.com/presentation/d/${id}/embed?start=false&loop=false`
+    : `https://drive.google.com/file/d/${id}/preview`;
+  return html`<div class="slides-frame"><iframe src="${src}" title="${title}" loading="lazy" allowfullscreen></iframe></div>
+    <p class="small muted">Can't see the slides? Sign in to Google with the account in the team's Shared Drive, or use Open the slides.</p>`;
+}
+
 function draftCard(d) {
   const title = d.kind === "event_brief" ? d.payload.title : d.company ? `${d.company} (${d.domain})` : d.event_title;
   return html`
@@ -441,10 +459,10 @@ function draftCard(d) {
       <h3>${title}</h3>
       ${draftBody(d)}
       ${can("head") ? html`
-        <details class="small advanced"><summary>Advanced: edit the raw data before approving</summary>
+        ${d.kind === "personalized_deck" && d.file_url ? "" : html`<details class="small advanced"><summary>Advanced: edit the raw data before approving</summary>
           <p class="small muted">Change any text inside the quotes. The server checks the format again when you approve.</p>
           <textarea class="json" data-edit aria-label="Draft data">${JSON.stringify(d.payload, null, 2)}</textarea>
-        </details>
+        </details>`}
         <div class="action-bar">
           <div class="row-actions">
             <button type="button" class="btn btn-primary" data-action="approve" data-id="${d.id}">Approve</button>
@@ -452,7 +470,7 @@ function draftCard(d) {
             <span data-msg></span>
           </div>
           <div class="row-actions" data-reject-box hidden>
-            <input type="text" data-reason placeholder="Why? Claude reads this to fix the draft" maxlength="1000" aria-label="Why reject" style="flex:1;min-width:220px">
+            <input type="text" data-reason placeholder="What should change? Claude reads this to fix it" maxlength="1000" aria-label="Why reject" style="flex:1;min-width:220px">
             <button type="button" class="btn btn-ghost danger" data-action="reject" data-id="${d.id}">Send back to Claude</button>
           </div>
         </div>` : ""}

@@ -1,11 +1,14 @@
 // Deck files Claude builds itself (a .pptx made by the design rules in the
 // personalized-deck skill). Claude asks for a one-time link; the file sent
-// there goes to the team's Shared Drive and its link is saved on the prospect.
-// The link is the only key: single use, 10 minutes, one approved deck.
+// there goes to the event's folder in the team's Shared Drive.
+// - For a deck waiting for approval, the file is attached to the draft: the
+//   Head reviews the slides themselves, and approving makes it the deck.
+// - For an approved deck (older flow), the file becomes the prospect's deck.
+// The link is the only key: single use, 10 minutes, one deck version.
 import type { Caller } from "./auth.ts";
 import { atLeast, AuthError, b64urlFromBytes, hashToken, requireRole } from "./auth.ts";
 import type { Row, Sql } from "./db.ts";
-import { type DeckFormat, deckFileName, uploadDeckFile } from "./slides.ts";
+import { type DeckFormat, deckFileName, deckReviewName, uploadDeckFile } from "./slides.ts";
 import { eventBySlug } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
 
@@ -16,23 +19,38 @@ const PREFIX = "rdu_";
 
 export type Uploader = (bytes: Uint8Array, name: string, format: DeckFormat, eventTitle: string) => Promise<string>;
 
-/** A one-time link for uploading the file of one prospect's approved deck. */
+/**
+ * A one-time link for uploading a deck file: by default for the deck waiting
+ * for approval (the Head reviews the slides), else for the approved deck.
+ */
 export async function createDeckUpload(
-  sql: Sql, caller: Caller, slug: string, domain: string, format: DeckFormat, base: string,
+  sql: Sql, caller: Caller, slug: string, domain: string, format: DeckFormat, base: string, draftId?: string,
 ): Promise<Row> {
   requireRole(caller, "member", "upload decks");
   const event = await eventBySlug(sql, slug);
   const key = normalizeDomain(domain);
   const [p] = await sql`
-    select p.id, p.owner_email, p.deck_draft_id, d.created_by as deck_author
+    select p.id, p.owner_email, p.deck_draft_id, p.company_id, d.created_by as deck_author
     from sp_prospects p join sp_companies c on c.id = p.company_id
     left join sp_drafts d on d.id = p.deck_draft_id
     where p.event_id = ${event.id} and c.domain = ${key}`;
   if (!p) throw new InputError(`${key} is not an approved prospect for "${event.slug}".`);
-  if (!p.deck_draft_id) {
-    throw new InputError("This prospect has no approved deck yet. Save it with save_personalized_deck and have a Head approve it first; the file is built from the approved version.");
+  const [pending] = await sql`
+    select id, created_by from sp_drafts
+    where kind = 'personalized_deck' and event_id = ${event.id} and company_id = ${p.company_id}
+      and status = 'awaiting_approval'
+    order by created_at desc limit 1`;
+  let target: { id: string; author: string } | null = null;
+  if (draftId) {
+    if (pending?.id === draftId) target = { id: pending.id, author: pending.created_by };
+    else if (p.deck_draft_id === draftId) target = { id: p.deck_draft_id, author: p.deck_author };
+    else throw new InputError("That draft isn't this prospect's pending deck or its approved deck. Save the deck again with save_personalized_deck and use the draft_id it returns.");
+  } else if (pending) target = { id: pending.id, author: pending.created_by };
+  else if (p.deck_draft_id) target = { id: p.deck_draft_id, author: p.deck_author };
+  if (!target) {
+    throw new InputError("This prospect has no deck saved yet. Save the deck content with save_personalized_deck first; then upload its file here for the Head to review.");
   }
-  if (![p.owner_email, p.deck_author].includes(caller.email) && !atLeast(caller, "head")) {
+  if (![p.owner_email, target.author].includes(caller.email) && !atLeast(caller, "head")) {
     throw new AuthError("Only this prospect's owner, the person who wrote its deck, or a Head can upload its deck file.");
   }
   const [{ n }] = await sql`
@@ -43,10 +61,12 @@ export async function createDeckUpload(
   const token = PREFIX + b64urlFromBytes(crypto.getRandomValues(new Uint8Array(32)));
   await sql`
     insert into sp_deck_uploads (token_hash, prospect_id, deck_draft_id, created_by, format, expires_at)
-    values (${await hashToken(token)}, ${p.id}, ${p.deck_draft_id}, ${caller.email}, ${format},
+    values (${await hashToken(token)}, ${p.id}, ${target.id}, ${caller.email}, ${format},
             now() + make_interval(mins => ${UPLOAD_MINUTES}))`;
   const url = `${base}/deck-upload/${token}`;
   return {
+    for: target.id === p.deck_draft_id ? "approved deck" : "deck waiting for approval",
+    draft_id: target.id,
     upload_url: url,
     method: "PUT",
     content_type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -77,16 +97,29 @@ export async function receiveDeckUpload(sql: Sql, token: string, bytes: Uint8Arr
     update sp_deck_uploads u set used_at = now()
     from sp_prospects p
     where u.token_hash = ${hash} and u.used_at is null and u.expires_at > now() and p.id = u.prospect_id
-    returning u.id, u.prospect_id, u.deck_draft_id, u.format, p.deck_draft_id as current_draft_id`;
+    returning u.id, u.prospect_id, u.deck_draft_id, u.format, p.deck_draft_id as current_draft_id,
+              (select status from sp_drafts d where d.id = u.deck_draft_id) as draft_status`;
   if (!u) throw gone;
   try {
-    if (u.current_draft_id !== u.deck_draft_id) {
-      throw new InputError("A newer version of this deck was approved after the link was made. Build the file from the approved version (get_prospect), then ask for a new link.");
-    }
     const [info] = await sql`
       select c.name as company, e.title from sp_prospects p
       join sp_companies c on c.id = p.company_id join sp_events e on e.id = p.event_id
       where p.id = ${u.prospect_id}`;
+    if (u.draft_status === "awaiting_approval") {
+      // For review: the file is attached to the draft until a Head decides.
+      const url = await upload(bytes, deckReviewName(info.company, info.title), u.format, info.title);
+      const [done] = await sql`
+        update sp_drafts set file_url = ${url}, file_at = now()
+        where id = ${u.deck_draft_id} and status = 'awaiting_approval' returning id`;
+      if (!done) throw new InputError("A Head decided on this deck while the file was uploading. Check get_latest_draft: if it was sent back, fix it with the update-deck skill.");
+      return { deck_url: url, message: "Uploaded the slides for review. They wait in the portal's Approvals for a Head; once approved, the deck is ready to send." };
+    }
+    if (u.draft_status === "rejected") {
+      throw new InputError("A Head sent this deck back. Read reject_reason with get_latest_draft, fix it (update-deck skill), save it again and upload the new file.");
+    }
+    if (u.current_draft_id !== u.deck_draft_id) {
+      throw new InputError("A newer version of this deck was saved or approved after the link was made. Build the file from the newest version, then ask for a new link.");
+    }
     const url = await upload(bytes, deckFileName(info.company, info.title), u.format, info.title);
     const [done] = await sql`
       update sp_prospects set deck_url = ${url}, deck_made_at = now(), deck_started_at = null
@@ -95,7 +128,7 @@ export async function receiveDeckUpload(sql: Sql, token: string, bytes: Uint8Arr
     return { deck_url: url, message: "Uploaded to the event's folder in the team's Drive, replacing any older copy (moved to Drive's trash). The link is on the prospect in the portal." };
   } catch (error) {
     // Let them retry with the same link while it is still valid, unless the deck moved on.
-    if (!(error instanceof InputError && /newer version/.test(error.message))) {
+    if (!(error instanceof InputError && /newer version|sent this deck back|decided on this deck/.test(error.message))) {
       await sql`update sp_deck_uploads set used_at = null where id = ${u.id} and expires_at > now()`;
     }
     throw error;

@@ -1,1 +1,1 @@
-{"draft_id": "00000000-0000-0000-0000-000000000004", "status": "awaiting_approval", "message": "Saved the deck for banquemisr.com. It is waiting for a Head to approve it in the portal."}
+{"draft_id": "00000000-0000-0000-0000-000000000004", "status": "awaiting_approval", "message": "Saved the deck content for banquemisr.com. Now upload the slide file built from exactly this content: get_deck_upload_link with this draft_id. The Head reviews the slides in the portal's Approvals; once approved, the deck is ready to send."}

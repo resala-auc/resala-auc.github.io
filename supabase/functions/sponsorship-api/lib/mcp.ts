@@ -143,20 +143,21 @@ export function buildServer(caller: Caller, base = ""): McpServer {
 
   server.registerTool("save_personalized_deck", {
     title: "Save a personalized deck",
-    description: "Save the deck content written for one approved prospect, as a draft for a Head to approve. After approval, build the deck file from the approved version and upload it with get_deck_upload_link. Saving again replaces the earlier pending deck.",
+    description: "Save the content of the deck you built for one approved prospect, as a draft for a Head to approve. Then upload the slide file built from exactly this content with get_deck_upload_link (draft_id from this reply): the Head reviews the slides themselves. Saving again replaces the earlier pending deck.",
     inputSchema: z.object({ event_slug: EventSlug, domain: Domain, deck: PersonalizedDeck }),
     annotations: SAVE,
   }, ({ event_slug, domain, deck }) => save(() => store.savePersonalizedDeck(sql, caller, event_slug, domain, deck)));
 
   server.registerTool("get_deck_upload_link", {
     title: "Get a link to upload a deck file",
-    description: "For a prospect whose deck a Head approved: a one-time link (10 minutes) to upload the .pptx file you built from the approved deck. The file goes to the team's Shared Drive (as Google Slides, or kept as .pptx) and its link is saved on the prospect. Send the file with PUT as the request body. Only the prospect's owner, the deck's author or a Head can upload.",
+    description: "A one-time link (10 minutes) to upload the .pptx deck file you built. By default it is for the prospect's deck waiting for approval (saved with save_personalized_deck): the file is attached for the Head to review, and approving makes it the deck. With no pending deck, it is for the approved deck. The file goes to the event's folder in the team's Shared Drive (as Google Slides, or kept as .pptx). Send the file with PUT as the request body. Only the prospect's owner, the deck's author or a Head can upload.",
     inputSchema: z.object({
       event_slug: EventSlug, domain: Domain,
+      draft_id: z.string().uuid().optional().describe("The draft_id save_personalized_deck returned. Leave out to use the pending deck (or the approved one if none is pending)."),
       format: z.enum(["slides", "pptx"]).default("slides").describe('"slides" converts it to Google Slides so the team can edit it (default); "pptx" keeps the PowerPoint file.'),
     }),
     annotations: SAVE,
-  }, ({ event_slug, domain, format }) => save(() => createDeckUpload(sql, caller, event_slug, domain, format, base)));
+  }, ({ event_slug, domain, format, draft_id }) => save(() => createDeckUpload(sql, caller, event_slug, domain, format, base, draft_id)));
 
   server.registerTool("save_update", {
     title: "Log a conversation update",
