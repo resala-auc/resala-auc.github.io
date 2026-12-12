@@ -12,6 +12,8 @@ export async function listEvents(sql: Sql, includeArchived = false): Promise<Row
   return await sql`
     select e.slug, e.title, e.event_date, e.status, e.brief is not null as has_brief, e.archived,
            (select count(*)::int from sp_prospects p where p.event_id = e.id) as prospects,
+           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.stage = 'won') as won,
+           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.deck_url is not null) as decks,
            (select count(*)::int from sp_drafts d where d.event_id = e.id and d.status = 'awaiting_approval') as awaiting_approval
     from sp_events e where ${includeArchived ? sql`true` : sql`not e.archived`}
     order by e.archived, e.created_at desc`;

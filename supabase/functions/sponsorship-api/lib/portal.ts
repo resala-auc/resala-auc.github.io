@@ -111,6 +111,9 @@ export async function handle(
         select p.id, c.name as company, c.domain, c.sector, p.fit_score, p.why_fit, p.sponsor_type, p.package_fit, p.angle,
                p.stage, p.proposed_stage, p.owner_email, p.last_contact, p.updated_at,
                p.deck, p.deck_url, p.deck_made_at,
+               exists(select 1 from sp_fact_sheets s where s.company_id = c.id) as has_fact_sheet,
+               exists(select 1 from sp_drafts d where d.event_id = p.event_id and d.company_id = c.id
+                        and d.kind = 'personalized_deck' and d.status = 'awaiting_approval') as deck_pending,
                ${showContacts ? sql`p.contact_name, p.contact_email, p.contact_phone, p.notes,` : sql``}
                (select coalesce(json_agg(u order by u.created_at desc), '[]'::json) from (
                   select summary, next_step, next_step_date, proposed_stage, author_email, created_at, happened_on, details

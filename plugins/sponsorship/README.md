@@ -165,7 +165,7 @@ app, code execution must be allowed to reach `upnmxdgqdkvgzfwqaicb.supabase.co`
 Claude Code needs nothing extra (LibreOffice and the fonts Bebas Neue and Montserrat
 make Claude's visual check of each slide better).
 
-**Google Slides decks** (`lib/slides.ts`), the backup: "Make Google Slides" on a
+**Google Slides decks** (`lib/slides.ts`), the backup: "Or make a quick plain Google Slides version" on a
 prospect draws its approved deck in a plainer fixed layout. Both use a folder on a
 **Shared Drive** as the service account (it has no Drive storage of its own, so a
 folder in someone's My Drive fails). Setup, once:

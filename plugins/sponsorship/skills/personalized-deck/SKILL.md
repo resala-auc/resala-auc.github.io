@@ -207,7 +207,7 @@ an error, fix what it says and save again.
 Tell the user the deck is waiting for a Head to approve it in the portal
 (Approvals). Once it's approved, you build the file (Step 5): in this chat if they
 wait, or later when they ask "build the deck file for <company>". The portal's
-**Make Google Slides** button stays as a simple backup (a plainer, fixed layout).
+**quick plain Google Slides version** link stays as a simple backup (a plainer, fixed layout).
 
 ## Step 5: Build the file and upload it (after approval)
 

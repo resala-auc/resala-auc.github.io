@@ -58,47 +58,92 @@ async function call(action, body = {}) {
 const app = document.getElementById("app");
 const set = (el, content) => { el.innerHTML = part(content); };
 const flash = (el, ok, text) => set(el, html`<span class="${ok ? "ok-msg" : "err-msg"}" role="status">${text}</span>`);
-let inboxCount = 0;
+let inboxCount = null; // drafts waiting for approval; null until first known
+
+// The slim bar at the top: who is signed in, and Sign out. The big banner is
+// only for the sign-in page.
+function setHeader() {
+  document.body.classList.toggle("signed-in", Boolean(me));
+  const who = document.getElementById("who");
+  if (!who) return;
+  set(who, me ? html`<span class="who-name">${me.name || me.email} <span class="who-role">${me.role}</span></span>
+    <button type="button" class="btn-link" id="signout">Sign out</button>` : "");
+}
+document.addEventListener("click", (event) => {
+  if (event.target.id !== "signout") return;
+  saveSession(null); me = null; inboxCount = null; window.google?.accounts?.id?.disableAutoSelect?.(); render();
+});
 
 function shell(active, body) {
   const tab = (hash, label, extra = "") => html`<a href="#${hash}" ${active === hash ? new Safe('aria-current="page"') : ""}>${label}${extra}</a>`;
   return html`
-    <div class="card">
-      <div class="me">
-        <span>Signed in as <strong>${me.name || me.email}</strong> · ${me.role}</span>
-        <span class="spacer"></span>
-        <button type="button" class="btn btn-ghost" data-action="signout">Sign out</button>
-      </div>
-    </div>
     <nav class="tabs" aria-label="Sections">
-      ${tab("inbox", "Approvals", inboxCount ? html`<span class="count">${inboxCount}</span>` : "")}
+      ${tab("inbox", "Approvals", inboxCount ? html`<span class="count" aria-label="${inboxCount} waiting">${inboxCount}</span>` : "")}
       ${tab("events", "Events")}
-      ${tab("library", "Library")}
+      ${tab("library", "Companies")}
       ${tab("setup", "Connect Claude")}
       ${can("admin") ? tab("team", "Team") : ""}
     </nav>
     ${body}`;
 }
 
+let lastHash = null;
+const homeView = () => (can("head") ? "inbox" : "events");
+
 async function render() {
   if (!session || !me) {
     if (session && !me) {
       try { me = await call("me"); } catch { return; }
-    } else return renderSignIn();
+    } else { setHeader(); return renderSignIn(); }
   }
+  setHeader();
   if (connectRequest) return renderConnect();
-  const [view, ...rest] = (location.hash.slice(1) || "inbox").split("/");
-  const arg = decodeURIComponent(rest.join("/"));
-  set(app, shell(view, html`<div class="card"><p class="muted">Loading…</p></div>`));
+  const [view, ...rest] = (location.hash.slice(1) || homeView()).split("/");
+  const arg = rest.map(decodeURIComponent);
+  const tabOf = (v) => v === "event" ? "events" : v === "company" ? "library" : v;
+  // Redrawing the same page (after a save): keep open companies and the scroll place.
+  const same = location.hash === lastHash && app.querySelector("nav.tabs");
+  const keepOpen = same ? [...app.querySelectorAll("details.prospect[open]")].map((d) => d.dataset.prospect) : [];
+  const keepScroll = same ? window.scrollY : null;
+  lastHash = location.hash;
+  if (!same) set(app, shell(tabOf(view), html`<div class="card"><p class="muted">Loading…</p></div>`));
   try {
     const views = { inbox: viewInbox, events: viewEvents, event: viewEvent, library: viewLibrary, company: viewCompany, setup: viewSetup, team: viewTeam };
-    const body = await (views[view] ?? viewInbox)(arg);
-    set(app, shell(view === "event" ? "events" : view === "company" ? "library" : view, body));
+    if (inboxCount === null && view !== "inbox") {
+      call("inbox").then((rows) => { inboxCount = rows.length; refreshTabs(); }).catch(() => {});
+    }
+    const body = await (views[view] ?? views[homeView()])(...arg);
+    set(app, shell(tabOf(view), body));
+    for (const id of keepOpen) { const d = app.querySelector(`details.prospect[data-prospect="${CSS.escape(id)}"]`); if (d) d.open = true; }
+    afterRender();
+    if (keepScroll !== null) window.scrollTo(0, keepScroll);
   } catch (error) {
-    set(app, shell(view, html`<div class="card"><p class="err-msg">${error.message}</p></div>`));
+    set(app, shell(tabOf(view), html`<div class="card"><p class="err-msg">${error.message}</p></div>`));
   }
 }
 window.addEventListener("hashchange", render);
+
+// Updates the Approvals count without redrawing the page.
+function refreshTabs() {
+  const tab = app.querySelector('nav.tabs a[href="#inbox"]');
+  if (!tab) return;
+  tab.querySelector(".count")?.remove();
+  if (inboxCount) tab.insertAdjacentHTML("beforeend", part(html`<span class="count" aria-label="${inboxCount} waiting">${inboxCount}</span>`));
+}
+
+// Runs once a page is on screen: restores filters, opens a linked company.
+let openAfterRender = null;
+function afterRender() {
+  const search = document.getElementById("pipe-search");
+  if (search) search.value = filters.pipeQ ?? "";
+  if (document.getElementById("pipe-rows")) applyPipelineFilter();
+  if (document.getElementById("draft-list")) applyDraftFilter();
+  if (openAfterRender) {
+    const row = app.querySelector(`[data-domain="${CSS.escape(openAfterRender)}"]`);
+    openAfterRender = null;
+    if (row) { row.open = true; row.scrollIntoView({ block: "start" }); }
+  }
+}
 
 /* ---------- "Allow Claude?" (the Claude app connecting; see oauth.ts on the server) ---------- */
 // The server signs the request (10 minutes, can't be altered); the portal just
@@ -179,14 +224,38 @@ let inbox = [];
 async function viewInbox() {
   inbox = await call("inbox");
   inboxCount = inbox.length;
-  if (!inbox.length) return html`<div class="card"><h2>Approvals</h2><p class="empty">Nothing waiting. Everything Claude saved has been reviewed.</p></div>`;
+  if (!inbox.length) return html`<div class="card"><h2>Approvals</h2><p class="empty">Nothing waiting. Everything Claude saved has been reviewed.<br><a href="#events">Go to the events</a></p></div>`;
+  const count = (key) => inbox.filter((d) => d[key.split(":")[0]] === key.split(":").slice(1).join(":")).length;
+  const kinds = [...new Set(inbox.map((d) => d.kind))];
+  const events = [...new Set(inbox.map((d) => d.event_title))];
   return html`
     <div class="card">
-      <h2>Approvals</h2>
-      <p>Claude's drafts wait here until a Head approves them. Open the sources and check the facts before approving: nothing reaches the library or the pipeline until you do.</p>
+      <h2>Approvals <span class="h-count">${inbox.length} waiting</span></h2>
+      <p class="small muted">Check the facts and open the sources before approving: nothing reaches the companies list or the pipeline until a Head approves it.</p>
       ${can("head") ? "" : html`<p class="notice">You can read drafts. Only a Head or the President can approve them.</p>`}
-      ${inbox.map(draftCard)}
+      ${kinds.length > 1 || events.length > 1 ? html`<div class="filters" role="group" aria-label="Show drafts" data-filter-group="draft">
+        ${filterChip("draft", "all", "All", inbox.length)}
+        ${events.length > 1 ? events.map((e) => filterChip("draft", `event_title:${e}`, e, count(`event_title:${e}`))) : ""}
+        ${kinds.length > 1 ? kinds.map((k) => filterChip("draft", `kind:${k}`, KIND_LABEL[k] ?? k, count(`kind:${k}`))) : ""}
+      </div>` : ""}
+      <div id="draft-list">${inbox.map(draftCard)}</div>
     </div>`;
+}
+
+// One filter button. Filters are kept while you stay in the portal.
+const filters = { draft: "all", pipe: "all" };
+function filterChip(group, value, label, n) {
+  return html`<button type="button" class="fchip" data-filter="${group}" data-value="${value}" aria-pressed="${filters[group] === value ? "true" : "false"}">${label} <span class="n">${n}</span></button>`;
+}
+
+function applyDraftFilter() {
+  const f = filters.draft;
+  const [key, ...rest] = f.split(":");
+  const want = rest.join(":");
+  for (const card of app.querySelectorAll("#draft-list [data-draft]")) {
+    card.hidden = f !== "all" && card.dataset[key === "kind" ? "kind" : "event"] !== want;
+  }
+  for (const b of app.querySelectorAll('[data-filter="draft"]')) b.setAttribute("aria-pressed", String(b.dataset.value === f));
 }
 
 function claims(title, list) {
@@ -272,7 +341,7 @@ function discussion(dt) {
 
 function draftBody(d) {
   return html`${d.kind !== "prospect_list" && d.archived_domains?.length
-    ? html`<p class="notice">${d.archived_domains[0]} is archived in the library. Restore it there first, or reject this.</p>` : ""}${draftDetails(d)}`;
+    ? html`<p class="notice">${d.archived_domains[0]} is archived. Restore it under Companies first, or reject this.</p>` : ""}${draftDetails(d)}`;
 }
 
 function draftDetails(d) {
@@ -312,7 +381,7 @@ function draftDetails(d) {
     return html`<p class="small muted">Check the prices against the real costs, and that the team can deliver every benefit marked “confirm”.</p>${packagesBody(p)}`;
   }
   if (d.kind === "personalized_deck") {
-    return html`<p class="small muted">Approving lets the owner or a Head make it into Google Slides from the pipeline.</p>${deckBody(p)}`;
+    return html`<p class="small muted">Once approved, ask Claude to build the deck file; it then shows in the pipeline.</p>${deckBody(p)}`;
   }
   if (d.kind === "prospect_angle") {
     return html`<p><strong>Angle for ${d.event_title}</strong><br>${p.angle}</p>${p.package_fit ? html`<p class="small"><strong>Fits package</strong>: ${p.package_fit}</p>` : ""}${(p.source_urls ?? []).map((u) => html`${link(u)}<br>`)}
@@ -338,20 +407,25 @@ function draftDetails(d) {
 function draftCard(d) {
   const title = d.kind === "event_brief" ? d.payload.title : d.company ? `${d.company} (${d.domain})` : d.event_title;
   return html`
-    <article class="draft" data-draft="${d.id}">
+    <article class="draft" data-draft="${d.id}" data-kind="${d.kind}" data-event="${d.event_title}">
       <span class="chip">${KIND_LABEL[d.kind]}</span> <span class="small muted">${d.event_title} · saved by ${d.created_by} on ${day(d.created_at)}</span>
       <h3>${title}</h3>
       ${draftBody(d)}
       ${can("head") ? html`
-        <details class="small"><summary>Edit before approving</summary>
-          <p class="small muted">Change any text below (it is the draft's data). The server checks the format again when you approve.</p>
+        <details class="small advanced"><summary>Advanced: edit the raw data before approving</summary>
+          <p class="small muted">Change any text inside the quotes. The server checks the format again when you approve.</p>
           <textarea class="json" data-edit aria-label="Draft data">${JSON.stringify(d.payload, null, 2)}</textarea>
         </details>
-        <div class="row-actions">
-          <button type="button" class="btn btn-primary" data-action="approve" data-id="${d.id}">Approve</button>
-          <input type="text" data-reason placeholder="Why reject? Claude reads this to fix it" maxlength="1000" style="flex:1;min-width:220px">
-          <button type="button" class="btn btn-ghost" data-action="reject" data-id="${d.id}">Reject</button>
-          <span data-msg></span>
+        <div class="action-bar">
+          <div class="row-actions">
+            <button type="button" class="btn btn-primary" data-action="approve" data-id="${d.id}">Approve</button>
+            <button type="button" class="btn btn-ghost" data-action="reject-open" aria-expanded="false">Reject…</button>
+            <span data-msg></span>
+          </div>
+          <div class="row-actions" data-reject-box hidden>
+            <input type="text" data-reason placeholder="Why? Claude reads this to fix the draft" maxlength="1000" aria-label="Why reject" style="flex:1;min-width:220px">
+            <button type="button" class="btn btn-ghost danger" data-action="reject" data-id="${d.id}">Send back to Claude</button>
+          </div>
         </div>` : ""}
     </article>`;
 }
@@ -389,40 +463,106 @@ async function viewEvents() {
   return html`
     <div class="card">
       <h2>Events</h2>
-      <p>To start a new event, run <code>/event-brief</code> in Claude Code. It appears here once saved.</p>
-      ${events.length ? html`<div class="table-wrap"><table>
-        <thead><tr><th>Event</th><th>Status</th><th>Prospects</th><th>Waiting approval</th></tr></thead>
+      ${events.length ? html`<div class="table-wrap"><table class="events">
+        <thead><tr><th>Event</th><th class="num">Companies</th><th class="num">Decks</th><th class="num">Won</th><th class="num">To approve</th></tr></thead>
         <tbody>${events.map((e) => html`<tr>
-          <td><a href="#event/${encodeURIComponent(e.slug)}"><strong>${e.title}</strong></a><br><span class="small muted">${e.slug}${e.event_date ? ` · ${day(e.event_date)}` : ""}</span>${e.has_brief ? "" : html` <span class="chip gold">brief not approved</span>`}${e.archived ? html` <span class="chip">archived</span>` : ""}</td>
-          <td>${e.status}</td><td>${e.prospects}</td><td>${e.awaiting_approval || ""}</td></tr>`)}</tbody>
+          <td><a class="row-link" href="#event/${encodeURIComponent(e.slug)}"><strong>${e.title}</strong></a>
+            <br><span class="small muted">${e.event_date ? day(e.event_date) : "No date yet"}</span>
+            <span class="chip">${e.status}</span>${e.has_brief ? "" : html` <span class="chip gold">brief not approved</span>`}${e.archived ? html` <span class="chip">archived</span>` : ""}</td>
+          <td class="num">${e.prospects}</td><td class="num">${e.decks ?? ""}</td><td class="num">${e.won ?? ""}</td>
+          <td class="num">${e.awaiting_approval ? html`<a href="#inbox">${e.awaiting_approval}</a>` : ""}</td></tr>`)}</tbody>
       </table></div>` : html`<p class="empty">No events yet.</p>`}
+      <p class="small muted" style="margin-top:12px">New event? Ask Claude to write the event brief (<code>/event-brief</code>). It shows here once saved.</p>
     </div>`;
 }
 
 let pipeline = null;
-async function viewEvent(slug) {
-  pipeline = await call("pipeline", { event_slug: slug });
-  const { event, prospects } = pipeline;
+// Where each event is up to, as steps. A missing step says what to ask Claude.
+function eventSteps(event, prospects) {
+  const n = prospects.length;
+  const sheets = prospects.filter((p) => p.has_fact_sheet).length;
+  const files = prospects.filter((p) => p.deck_url).length;
   const won = prospects.filter((p) => p.stage === "won").length;
+  return [
+    { key: "brief", label: "Brief", value: event.brief ? "Approved" : "Not yet", done: Boolean(event.brief), panel: Boolean(event.brief),
+      next: "Ask Claude to write the event brief (/event-brief)." },
+    { key: "packages", label: "Packages", value: event.packages ? `${event.packages.packages.length} approved` : "Not yet", done: Boolean(event.packages), panel: Boolean(event.packages),
+      next: "Ask Claude for the sponsorship packages (/sponsorship-packages)." },
+    { key: "prospects", label: "Companies", value: n ? `${n}` : "None yet", done: n > 0, filter: "all",
+      next: "Ask Claude for a prospect list (/prospect-list)." },
+    { key: "sheets", label: "Fact sheets", value: n ? `${sheets} of ${n}` : "—", done: n > 0 && sheets === n, filter: n && sheets < n ? "nosheet" : null,
+      next: "Ask Claude for fact sheets on the companies without one (/fact-sheet)." },
+    { key: "pitch", label: "General pitch", value: event.pitch ? "Approved" : "Not yet", done: Boolean(event.pitch), panel: Boolean(event.pitch),
+      next: "Ask Claude for the general pitch (/general-pitch)." },
+    { key: "decks", label: "Decks", value: n ? `${files} of ${n}` : "—", done: n > 0 && files === n, filter: files ? "deckfile" : prospects.some((p) => p.deck) ? "deckapproved" : null,
+      next: "Ask Claude for a personalized deck for each company (/personalized-deck)." },
+    { key: "won", label: "Won", value: `${won}`, done: won > 0, filter: won ? "stage:won" : null },
+  ];
+}
+
+function stepPanel(key, event) {
+  if (key === "brief") return html`<p><strong>${event.brief.one_liner}</strong></p><p>${event.brief.what_happens}</p>${themeLine(event.brief.theme, "Event design")}`;
+  if (key === "packages") return packagesBody(event.packages);
+  if (key === "pitch") return pitchBody(event.pitch);
+  return "";
+}
+
+async function viewEvent(slug, openDomain) {
+  if (pipeline?.event?.slug !== slug) { filters.pipe = "all"; filters.pipeQ = ""; }
+  pipeline = await call("pipeline", { event_slug: slug });
+  if (openDomain) openAfterRender = openDomain;
+  const { event, prospects } = pipeline;
+  const steps = eventSteps(event, prospects);
+  const next = steps.find((s) => !s.done && s.next);
+  const mineCount = prospects.filter((p) => p.owner_email === me.email).length;
+  const by = (f) => prospects.filter(f).length;
+  const stagesUsed = STAGES.filter((s) => prospects.some((p) => p.stage === s));
   return html`
     <div class="card">
-      <p class="section-head"><a href="#events">← Events</a></p>
+      <p class="section-head"><a href="#events">← All events</a></p>
       <h2>${event.title}</h2>
-      <p class="muted">${event.slug} · ${event.status}${event.event_date ? ` · ${day(event.event_date)}` : ""} · ${prospects.length} prospects · ${won} won</p>
-      ${event.brief ? html`<details><summary>Approved brief</summary><p><strong>${event.brief.one_liner}</strong></p><p>${event.brief.what_happens}</p>${themeLine(event.brief.theme, "Event design")}</details>` : html`<p class="notice">The brief isn't approved yet.</p>`}
-      ${event.packages ? html`<details><summary>Approved packages (${event.packages.packages.length})</summary>${packagesBody(event.packages)}</details>` : event.brief ? html`<p class="small muted">No packages yet. Ask Claude for the sponsorship packages (<code>/sponsorship-packages</code>).</p>` : ""}
-      ${event.pitch ? html`<details><summary>Approved general pitch</summary>${pitchBody(event.pitch)}</details>` : event.brief ? html`<p class="small muted">No general pitch yet. Run <code>/general-pitch</code> in Claude.</p>` : ""}
+      <p class="muted small">${event.event_date ? day(event.event_date) : "No date yet"} · <span class="chip">${event.status}</span>${event.archived ? html` <span class="chip">archived</span>` : ""}</p>
+      <ol class="flow" aria-label="Where this event is up to">
+        ${steps.map((s) => html`<li class="${s.done ? "done" : ""}">
+          ${s.panel || s.filter
+            ? html`<button type="button" class="flow-step" data-action="${s.panel ? "step-panel" : "step-filter"}" data-key="${s.key}" data-value="${s.filter ?? ""}" ${s.panel ? new Safe('aria-expanded="false"') : ""}>`
+            : html`<span class="flow-step">`}
+            <span class="flow-label">${s.done ? "✓ " : ""}${s.label}</span><span class="flow-value">${s.value}</span>
+          ${s.panel || s.filter ? new Safe("</button>") : new Safe("</span>")}
+        </li>`)}
+      </ol>
+      ${next ? html`<p class="next-step"><strong>Next:</strong> ${next.next}</p>` : ""}
+      ${steps.filter((s) => s.panel).map((s) => html`<div class="step-panel" data-panel="${s.key}" hidden>
+        <h3>${s.key === "brief" ? "Approved brief" : s.key === "packages" ? "Approved packages" : "Approved general pitch"}</h3>${stepPanel(s.key, event)}</div>`)}
       ${can("head") ? html`
-        <div class="grid-form" data-event="${event.slug}">
-          <label>Status <select data-field="status">${["planning", "active", "done"].map((s) => html`<option ${s === event.status ? new Safe("selected") : ""}>${s}</option>`)}</select></label>
-          <label>Date <input type="date" data-field="event_date" value="${isoDay(event.event_date)}"></label>
-          <label class="inline" style="align-self:end"><input type="checkbox" data-field="archived" ${event.archived ? new Safe("checked") : ""}> Archive this event</label>
-          <div style="align-self:end"><button type="button" class="btn btn-ghost" data-action="save-event">Save</button> <span data-msg></span></div>
-        </div>` : ""}
+        <details class="small settings"><summary>Event settings</summary>
+          <div class="grid-form" data-event="${event.slug}">
+            <label>Status <select data-field="status">${["planning", "active", "done"].map((s) => html`<option ${s === event.status ? new Safe("selected") : ""}>${s}</option>`)}</select></label>
+            <label>Date <input type="date" data-field="event_date" value="${isoDay(event.event_date)}"></label>
+            <label class="inline" style="align-self:end"><input type="checkbox" data-field="archived" ${event.archived ? new Safe("checked") : ""}> Archive this event</label>
+            <div style="align-self:end"><button type="button" class="btn btn-ghost" data-action="save-event">Save</button> <span data-msg></span></div>
+          </div>
+        </details>` : ""}
     </div>
     <div class="card">
-      <h2>Pipeline</h2>
-      ${prospects.length ? prospects.map(prospectRow) : html`<p class="empty">No approved prospects yet. Run <code>/prospect-list</code> in Claude Code.</p>`}
+      <h2 id="pipeline">Pipeline <span class="h-count">${prospects.length} companies</span></h2>
+      ${prospects.length ? html`
+        <div class="toolbar">
+          <input type="search" id="pipe-search" placeholder="Search company or sector" aria-label="Search companies">
+          <div class="filters" role="group" aria-label="Show companies">
+            ${filterChip("pipe", "all", "All", prospects.length)}
+            ${mineCount ? filterChip("pipe", "mine", "Mine", mineCount) : ""}
+            ${by((p) => !p.owner_email) ? filterChip("pipe", "noowner", "No owner", by((p) => !p.owner_email)) : ""}
+            ${stagesUsed.map((s) => filterChip("pipe", `stage:${s}`, STAGE_LABEL[s], by((p) => p.stage === s)))}
+            ${by((p) => p.deck_url) ? filterChip("pipe", "deckfile", "Has deck", by((p) => p.deck_url)) : ""}
+            ${by((p) => p.deck && !p.deck_url) ? filterChip("pipe", "deckapproved", "Deck to build", by((p) => p.deck && !p.deck_url)) : ""}
+            ${by((p) => !p.has_fact_sheet) ? filterChip("pipe", "nosheet", "No fact sheet", by((p) => !p.has_fact_sheet)) : ""}
+          </div>
+        </div>
+        <div class="p-head p-cols-head" aria-hidden="true"><span>Company</span><span>Fit</span><span>Stage</span><span>Owner</span><span>Deck</span></div>
+        <div id="pipe-rows">${prospects.map(prospectRow)}</div>
+        <p class="empty" id="pipe-none" hidden>No companies match. <button type="button" class="btn-link" data-action="pipe-reset">Show all</button></p>`
+      : html`<p class="empty">No approved companies yet. Ask Claude for a prospect list (<code>/prospect-list</code>).</p>`}
     </div>
     <div class="card">
       <h2>Draft history</h2>
@@ -430,63 +570,121 @@ async function viewEvent(slug) {
     </div>`;
 }
 
+const deckState = (p) => p.deck_url ? "file" : p.deck ? "approved" : p.deck_pending ? "pending" : "none";
+
+function applyPipelineFilter() {
+  filters.pipeQ = document.getElementById("pipe-search")?.value ?? "";
+  const q = filters.pipeQ.trim().toLowerCase();
+  const f = filters.pipe;
+  let shown = 0;
+  for (const row of app.querySelectorAll("#pipe-rows details.prospect")) {
+    const d = row.dataset;
+    const match = f === "all" ? true
+      : f === "mine" ? d.owner === me.email
+      : f === "noowner" ? !d.owner
+      : f === "deckfile" ? d.deck === "file"
+      : f === "deckapproved" ? d.deck === "approved"
+      : f === "nosheet" ? d.sheet === "no"
+      : f.startsWith("stage:") ? d.stage === f.slice(6) : true;
+    row.hidden = !(match && (!q || d.text.includes(q)));
+    if (!row.hidden) shown++;
+  }
+  const none = document.getElementById("pipe-none");
+  if (none) none.hidden = shown > 0;
+  for (const b of app.querySelectorAll('[data-filter="pipe"]')) b.setAttribute("aria-pressed", String(b.dataset.value === f));
+}
+
+const ownerName = (email) => email === me.email ? "You" : String(email).split("@")[0];
+
+function deckCell(p) {
+  const s = deckState(p);
+  if (s === "file") return html`<a class="deck-link" href="${safeUrl(p.deck_url)}" target="_blank" rel="noopener noreferrer">Open deck ↗</a>`;
+  if (s === "approved") return html`<span class="chip gold">To build</span>`;
+  if (s === "pending") return html`<span class="chip">Waiting approval</span>`;
+  return html`<span class="muted">—</span>`;
+}
+
 function prospectRow(p) {
   const mine = p.owner_email === me.email;
   const stageEditable = can("head") || mine;
   const contacts = "contact_email" in p;
   return html`
-    <details class="prospect" data-prospect="${p.id}">
+    <details class="prospect" data-prospect="${p.id}" data-domain="${p.domain}" data-stage="${p.stage}" data-owner="${p.owner_email ?? ""}"
+      data-deck="${deckState(p)}" data-sheet="${p.has_fact_sheet ? "yes" : "no"}" data-text="${`${p.company} ${p.sector} ${p.domain}`.toLowerCase()}">
       <summary class="p-head">
-        <span><strong>${p.company}</strong> <span class="small muted hide-sm">${p.sector}</span>${p.package_fit ? html` <span class="chip hide-sm">${p.package_fit}</span>` : ""}</span>
-        <span>${p.fit_score ? `${p.fit_score}/5` : ""}</span>
-        <span><span class="chip ${p.stage === "won" ? "green" : p.stage === "lost" ? "red" : ""}">${STAGE_LABEL[p.stage]}</span>${p.proposed_stage ? html` <span class="chip gold" title="Claude suggested this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}</span>
-        <span class="small muted hide-sm">${p.owner_email ? `Owner: ${p.owner_email}` : "No owner"}${p.last_contact ? ` · last contact ${day(p.last_contact)}` : ""}</span>
+        <span class="p-company"><strong>${p.company}</strong><span class="small muted"> ${p.sector}</span>${p.package_fit ? html` <span class="chip">${p.package_fit}</span>` : ""}</span>
+        <span class="p-fit" title="How well they fit, out of 5">${p.fit_score ? `${p.fit_score}/5` : ""}</span>
+        <span><span class="chip ${p.stage === "won" ? "green" : p.stage === "lost" ? "red" : ""}">${STAGE_LABEL[p.stage]}</span>${p.proposed_stage ? html` <span class="chip gold" title="Claude suggests this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}</span>
+        <span class="small ${p.owner_email ? "" : "muted"} p-owner">${p.owner_email ? ownerName(p.owner_email) : "No owner"}</span>
+        <span class="p-deck">${deckCell(p)}</span>
       </summary>
       <div class="p-body">
-        <p><strong>Why they fit</strong>: ${p.why_fit || "—"}</p>
-        <p><strong>Angle</strong>: ${p.angle || "—"} <a class="small" href="#company/${encodeURIComponent(p.domain)}">Fact sheet</a></p>
-        ${can("member") ? html`
-          <div class="grid-form">
-            ${stageEditable ? html`<label>Stage <select data-field="stage">${STAGES.map((s) => html`<option value="${s}" ${s === p.stage ? new Safe("selected") : ""}>${STAGE_LABEL[s]}</option>`)}</select></label>` : ""}
-            ${can("head") ? html`<label>Owner <input type="email" data-field="owner_email" value="${p.owner_email ?? ""}" placeholder="name@aucegypt.edu"></label>` : ""}
-            ${contacts ? html`
-              <label>Contact name <input type="text" data-field="contact_name" value="${p.contact_name}" maxlength="200"></label>
-              <label>Contact email <input type="email" data-field="contact_email" value="${p.contact_email}" maxlength="200"></label>
-              <label>Contact phone <input type="text" data-field="contact_phone" value="${p.contact_phone}" maxlength="60"></label>
-              <label>Last contact <input type="date" data-field="last_contact" value="${isoDay(p.last_contact)}"></label>` : ""}
-          </div>
-          ${contacts ? html`<label class="small" style="display:grid;gap:4px;font-weight:700">Notes (only the team sees these; never sent to Claude) <textarea data-field="notes" rows="3" maxlength="5000">${p.notes}</textarea></label>` : ""}
-          <div class="row-actions">
-            <button type="button" class="btn btn-primary" data-action="save-prospect" data-id="${p.id}">Save</button>
-            ${p.proposed_stage && stageEditable ? html`
-              <button type="button" class="btn btn-ghost" data-action="accept-stage" data-id="${p.id}">Accept “${STAGE_LABEL[p.proposed_stage]}”</button>
-              <button type="button" class="btn btn-ghost" data-action="dismiss-stage" data-id="${p.id}">Dismiss suggestion</button>` : ""}
-            ${!p.owner_email && !can("head") ? html`<button type="button" class="btn btn-ghost" data-action="claim" data-id="${p.id}">I'll own this one</button>` : ""}
+        ${p.proposed_stage && stageEditable ? html`
+          <div class="suggest row-actions">
+            <span>Claude suggests moving this to <strong>${STAGE_LABEL[p.proposed_stage]}</strong>, from a logged update.</span>
+            <button type="button" class="btn btn-primary" data-action="accept-stage" data-id="${p.id}">Move to ${STAGE_LABEL[p.proposed_stage]}</button>
+            <button type="button" class="btn btn-ghost" data-action="dismiss-stage" data-id="${p.id}">Keep ${STAGE_LABEL[p.stage]}</button>
             <span data-msg></span>
           </div>` : ""}
-        ${deckSection(p, stageEditable)}
-        <p><strong>Updates</strong> <span class="small muted">(log one with <code>/log-update</code> in Claude)</span></p>
+        <div class="p-cols">
+          <section>
+            <h4>About</h4>
+            <p><strong>Why they fit</strong>: ${p.why_fit || "—"}</p>
+            <p><strong>Angle</strong>: ${p.angle || "—"}</p>
+            <p class="small">${p.has_fact_sheet ? html`<a href="#company/${encodeURIComponent(p.domain)}">Read the fact sheet</a>` : html`<span class="muted">No fact sheet yet. Ask Claude for one (<code>/fact-sheet</code>).</span>`}</p>
+            ${deckSection(p, stageEditable)}
+          </section>
+          <section>
+            <h4>Track</h4>
+            ${can("member") ? html`
+              <div class="grid-form one-col">
+                ${stageEditable ? html`<label>Stage <select data-field="stage">${STAGES.map((s) => html`<option value="${s}" ${s === p.stage ? new Safe("selected") : ""}>${STAGE_LABEL[s]}</option>`)}</select></label>` : html`<p class="small muted">Stage: ${STAGE_LABEL[p.stage]} (the owner or a Head changes it)</p>`}
+                ${can("head") ? html`<label>Owner <input type="email" data-field="owner_email" value="${p.owner_email ?? ""}" placeholder="name@aucegypt.edu"></label>` : ""}
+                ${contacts ? html`
+                  <label>Contact name <input type="text" data-field="contact_name" value="${p.contact_name}" maxlength="200"></label>
+                  <label>Contact email <input type="email" data-field="contact_email" value="${p.contact_email}" maxlength="200"></label>
+                  <label>Contact phone <input type="text" data-field="contact_phone" value="${p.contact_phone}" maxlength="60"></label>
+                  <label>Last contact <input type="date" data-field="last_contact" value="${isoDay(p.last_contact)}"></label>
+                  <label>Notes <span class="small muted">(team only, never sent to Claude)</span><textarea data-field="notes" rows="3" maxlength="5000">${p.notes}</textarea></label>` : ""}
+              </div>
+              <div class="row-actions">
+                <button type="button" class="btn btn-navy" data-action="save-prospect" data-id="${p.id}">Save changes</button>
+                ${!p.owner_email && !can("head") ? html`<button type="button" class="btn btn-ghost" data-action="claim" data-id="${p.id}">I'll own this one</button>` : ""}
+                <span data-msg data-save-msg></span>
+              </div>` : html`<p class="small muted">Owner: ${p.owner_email ?? "none"}</p>`}
+          </section>
+        </div>
+        <h4>Updates <span class="small muted">(log one by telling Claude what happened: <code>/log-update</code>)</span></h4>
         ${p.updates.length ? p.updates.map((u) => html`<div class="update">${u.summary}${discussion(u.details)}${u.next_step ? html`<br><strong>Next:</strong> ${u.next_step}${u.next_step_date ? ` by ${day(u.next_step_date)}` : ""}` : ""}<br><span class="small muted">${u.author_email} · ${day(u.happened_on ?? u.created_at)}</span></div>`) : html`<p class="small muted">None yet.</p>`}
       </div>
     </details>`;
 }
 
 function deckSection(p, canMake) {
-  if (!p.deck) return html`<p><strong>Deck</strong>: <span class="small muted">none yet (write one with <code>/personalized-deck</code> in Claude)</span></p>`;
+  const ask = `Build the deck file for ${p.company} for ${pipeline?.event?.title ?? "this event"}`;
+  if (!p.deck) {
+    return html`<div class="deck-box"><p><strong>Deck</strong>: ${p.deck_pending
+      ? html`a draft is waiting for a Head. <a href="#inbox">Open Approvals</a>`
+      : html`<span class="muted">none yet. Ask Claude for a personalized deck for ${p.company} (<code>/personalized-deck</code>).</span>`}</p></div>`;
+  }
   return html`
     <div class="deck-box">
-      <p><strong>Deck</strong>: ${p.deck_url ? html`<a href="${safeUrl(p.deck_url)}" target="_blank" rel="noopener noreferrer">Open in Google Slides</a> <span class="small muted">made ${day(p.deck_made_at)}</span>` : html`<span class="small muted">approved, no file yet. Ask Claude to “build the deck file for ${p.company}”, or use the button for a simple version.</span>`}</p>
+      ${p.deck_url ? html`
+        <p class="row-actions" style="margin-top:0"><strong>Deck</strong>
+          <a class="btn btn-navy" href="${safeUrl(p.deck_url)}" target="_blank" rel="noopener noreferrer">Open deck ↗</a>
+          <span class="small muted">made ${day(p.deck_made_at)}</span></p>` : html`
+        <p style="margin-top:0"><strong>Deck</strong>: approved, no file yet. Ask Claude:</p>
+        <div class="ask-box"><span data-ask>${ask}</span><button type="button" class="btn btn-navy" data-action="copy-ask">Copy</button></div>`}
+      ${p.deck_pending ? html`<p class="small">A newer version is waiting for a Head. <a href="#inbox">Open Approvals</a></p>` : ""}
       <details class="small"><summary>What the deck says</summary>${deckBody(p.deck)}</details>
       ${canMake ? html`<div class="row-actions">
-        ${p.deck_url
-          ? html`<button type="button" class="btn btn-ghost" data-action="deck-build" data-id="${p.id}" data-again="true">Make it again</button>`
-          : html`<button type="button" class="btn btn-navy" data-action="deck-build" data-id="${p.id}">Make Google Slides</button>`}
+        <button type="button" class="btn-link" data-action="deck-build" data-id="${p.id}" ${p.deck_url ? new Safe('data-again="true"') : ""}>${p.deck_url ? "Replace with a plain Google Slides version" : "Or make a quick plain Google Slides version"}</button>
         <span data-msg></span></div>` : ""}
     </div>`;
 }
 
 async function saveProspect(id, row, extra = null) {
-  const msg = row.querySelector("[data-msg]");
+  const msg = (extra ? (row.querySelector(".suggest [data-msg]") ?? row.querySelector("[data-save-msg]")) : row.querySelector("[data-save-msg]"));
   const p = pipeline.prospects.find((x) => x.id === id);
   const body = { id, ...(extra ?? {}) };
   if (!extra) {
@@ -508,9 +706,9 @@ async function viewLibrary() {
   const rows = await call("library", { include_archived: false });
   return html`
     <div class="card">
-      <h2>Library</h2>
-      <p>Every company a Head approved, shared across events. A fact sheet goes stale after 90 days; Claude researches it again next time.</p>
-      <input type="search" id="lib-filter" placeholder="Filter by name, domain or sector" style="width:100%;margin-bottom:10px" aria-label="Filter companies">
+      <h2>Companies <span class="h-count">${rows.length}</span></h2>
+      <p class="small muted">Every company a Head approved, shared across events. A fact sheet goes stale after 90 days; Claude researches it again next time.</p>
+      <input type="search" id="lib-filter" placeholder="Search name, website or sector" style="width:100%;margin-bottom:10px" aria-label="Search companies">
       <div class="table-wrap"><table>
         <thead><tr><th>Company</th><th>Sector</th><th>Fact sheet</th></tr></thead>
         <tbody id="lib-rows">${rows.map((c) => html`<tr data-text="${`${c.name} ${c.domain} ${c.sector}`.toLowerCase()}">
@@ -519,7 +717,7 @@ async function viewLibrary() {
           <td>${c.verified_at ? html`${day(c.verified_at)} ${c.stale ? html`<span class="chip red">stale</span>` : html`<span class="chip green">current</span>`}` : html`<span class="muted">none</span>`}</td></tr>`)}</tbody>
       </table></div>
     </div>
-    ${can("head") ? html`<div class="card"><h2>Google Sheet copy</h2><p>A read-only copy of the pipeline and library (no contacts or notes) updates every night. Update it now if someone needs it fresh.</p>
+    ${can("head") ? html`<div class="card"><h2>Google Sheet copy</h2><p>A read-only copy of the pipelines and companies (no contacts or notes) updates every night. Update it now if someone needs it fresh.</p>
       <button type="button" class="btn btn-ghost" data-action="export">Update the Sheet now</button> <span id="export-msg"></span></div>` : ""}`;
 }
 
@@ -528,9 +726,11 @@ async function viewCompany(domain) {
   const s = sheets[0];
   return html`
     <div class="card">
-      <p class="section-head"><a href="#library">← Library</a></p>
+      <p class="section-head"><a href="#library">← All companies</a></p>
       <h2>${company.name}</h2>
       <p class="muted">${company.domain} · ${company.sector}${company.previously_sponsored ? " · sponsored us before" : ""}</p>
+      ${events.length ? html`<div class="in-events"><strong>In events</strong>${events.map((e) => html`<a class="fchip" href="#event/${encodeURIComponent(e.slug)}/${encodeURIComponent(company.domain)}">${e.title} · ${STAGE_LABEL[e.stage]}</a>`)}</div>` : ""}
+      <h3>Fact sheet</h3>
       ${s ? html`
         <p class="small muted">Verified by ${s.verified_by} on ${day(s.verified_at)} · ${new Date(s.stale_after) < new Date() ? html`<span class="chip red">stale</span>` : html`current until ${day(s.stale_after)}`}</p>
         ${claims("What they fund", s.sheet.what_they_fund)}
@@ -540,9 +740,8 @@ async function viewCompany(domain) {
         ${claims("Recent news", s.sheet.recent_news)}
         ${s.sheet.unknowns?.length ? html`<p><strong>Couldn't find</strong></p><ul class="claims">${s.sheet.unknowns.map((t) => html`<li>${t}</li>`)}</ul>` : ""}
         ${sheets.length > 1 ? html`<p class="small muted">${sheets.length - 1} older version(s) kept.</p>` : ""}` : html`<p class="notice">No approved fact sheet yet.</p>`}
-      ${events.length ? html`<p><strong>Events</strong></p><ul>${events.map((e) => html`<li><a href="#event/${encodeURIComponent(e.slug)}">${e.title}</a>: ${STAGE_LABEL[e.stage]}${e.angle ? html`<br><span class="small">${e.angle}</span>` : ""}</li>`)}</ul>` : ""}
       ${can("head") ? html`<div class="row-actions">
-        <button type="button" class="btn btn-ghost" data-action="company-archive" data-domain="${company.domain}" data-value="${company.archived ? "false" : "true"}">${company.archived ? "Restore to library" : "Archive company"}</button>
+        <button type="button" class="btn btn-ghost" data-action="company-archive" data-domain="${company.domain}" data-value="${company.archived ? "false" : "true"}">${company.archived ? "Restore to the companies list" : "Archive company"}</button>
         <label class="inline"><input type="checkbox" data-action="company-sponsored" data-domain="${company.domain}" ${company.previously_sponsored ? new Safe("checked") : ""}> Sponsored us before</label>
         <span data-msg></span></div>` : ""}
     </div>`;
@@ -644,9 +843,39 @@ async function viewTeam() {
 
 /* ---------- Actions (one delegated listener) ---------- */
 const handlers = {
-  signout: () => { saveSession(null); me = null; window.google?.accounts?.id?.disableAutoSelect?.(); render(); },
   approve: (el) => approve(el.dataset.id, el.closest("[data-draft]")),
   reject: (el) => reject(el.dataset.id, el.closest("[data-draft]")),
+  "reject-open": (el) => {
+    const box = el.closest("[data-draft]").querySelector("[data-reject-box]");
+    box.hidden = !box.hidden;
+    el.setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden) box.querySelector("[data-reason]").focus();
+  },
+  "step-panel": (el) => {
+    const panel = app.querySelector(`[data-panel="${el.dataset.key}"]`);
+    const open = panel.hidden;
+    for (const p of app.querySelectorAll("[data-panel]")) p.hidden = true;
+    for (const b of app.querySelectorAll('[data-action="step-panel"]')) b.setAttribute("aria-expanded", "false");
+    panel.hidden = !open;
+    el.setAttribute("aria-expanded", String(open));
+  },
+  "step-filter": (el) => {
+    filters.pipe = el.dataset.value || "all";
+    applyPipelineFilter();
+    document.getElementById("pipeline")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  },
+  "pipe-reset": () => {
+    filters.pipe = "all"; filters.pipeQ = "";
+    const search = document.getElementById("pipe-search");
+    if (search) search.value = "";
+    applyPipelineFilter();
+  },
+  "copy-ask": async (el) => {
+    const text = el.closest(".ask-box").querySelector("[data-ask]").textContent.trim();
+    await navigator.clipboard.writeText(text);
+    el.textContent = "Copied";
+    setTimeout(() => { el.textContent = "Copy"; }, 1500);
+  },
   "save-prospect": (el) => saveProspect(el.dataset.id, el.closest("[data-prospect]")),
   "accept-stage": (el) => saveProspect(el.dataset.id, el.closest("[data-prospect]"), { accept_proposed: true }),
   "dismiss-stage": (el) => saveProspect(el.dataset.id, el.closest("[data-prospect]"), { dismiss_proposed: true }),
@@ -726,7 +955,15 @@ app.addEventListener("change", async (event) => {
   if (!el) return;
   try { await handlers["company-sponsored"](el); } catch (error) { alertBox(error.message); }
 });
+// Filter buttons (Approvals and Pipeline).
+app.addEventListener("click", (event) => {
+  const chip = event.target.closest("[data-filter]");
+  if (!chip) return;
+  filters[chip.dataset.filter] = chip.dataset.value;
+  if (chip.dataset.filter === "draft") applyDraftFilter(); else applyPipelineFilter();
+});
 app.addEventListener("input", (event) => {
+  if (event.target.id === "pipe-search") return applyPipelineFilter();
   if (event.target.id !== "lib-filter") return;
   const q = event.target.value.trim().toLowerCase();
   for (const row of document.querySelectorAll("#lib-rows tr")) row.hidden = q && !row.dataset.text.includes(q);

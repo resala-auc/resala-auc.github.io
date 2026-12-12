@@ -608,6 +608,11 @@ Deno.test({ name: "Phase 3: general pitch, discussion details, personalized deck
   assertEquals(pipe.body.prospects[0].deck.title, "Version 2");
   assertEquals(pipe.body.prospects[0].updates[0].details.asks, ["Logo"]);
   await sql`update sp_prospects set deck_url = 'https://docs.google.com/presentation/d/z/edit' where id = ${p.id}`;
+  // The event list counts deck files and wins; each pipeline row says if a fact sheet or a deck draft exists.
+  const listed = (await portal(head, "events")).body.find((e: { slug: string }) => e.slug === slug);
+  assert(listed.decks >= 1 && typeof listed.won === "number", JSON.stringify(listed));
+  const row0 = (await portal(head, "pipeline", { event_slug: slug })).body.prospects[0];
+  assertEquals([typeof row0.has_fact_sheet, typeof row0.deck_pending], ["boolean", "boolean"]);
   const mirror = await loadMirror(sql);
   assertEquals(mirror.Pipeline[2][mirror.Pipeline[1].indexOf("Deck")], "https://docs.google.com/presentation/d/z/edit");
 }});
