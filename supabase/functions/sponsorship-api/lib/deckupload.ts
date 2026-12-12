@@ -5,7 +5,7 @@
 import type { Caller } from "./auth.ts";
 import { atLeast, AuthError, b64urlFromBytes, hashToken, requireRole } from "./auth.ts";
 import type { Row, Sql } from "./db.ts";
-import { type DeckFormat, uploadDeckFile } from "./slides.ts";
+import { type DeckFormat, deckFileName, uploadDeckFile } from "./slides.ts";
 import { eventBySlug } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
 
@@ -14,7 +14,7 @@ export const MAX_DECK_BYTES = 15 * 1024 * 1024;
 const MAX_OPEN_LINKS = 10;
 const PREFIX = "rdu_";
 
-export type Uploader = (bytes: Uint8Array, name: string, format: DeckFormat) => Promise<string>;
+export type Uploader = (bytes: Uint8Array, name: string, format: DeckFormat, eventTitle: string) => Promise<string>;
 
 /** A one-time link for uploading the file of one prospect's approved deck. */
 export async function createDeckUpload(
@@ -87,12 +87,12 @@ export async function receiveDeckUpload(sql: Sql, token: string, bytes: Uint8Arr
       select c.name as company, e.title from sp_prospects p
       join sp_companies c on c.id = p.company_id join sp_events e on e.id = p.event_id
       where p.id = ${u.prospect_id}`;
-    const url = await upload(bytes, `${info.company} × Resala AUC: ${info.title}`, u.format);
+    const url = await upload(bytes, deckFileName(info.company, info.title), u.format, info.title);
     const [done] = await sql`
       update sp_prospects set deck_url = ${url}, deck_made_at = now(), deck_started_at = null
       where id = ${u.prospect_id} and deck_draft_id = ${u.deck_draft_id} returning id`;
     if (!done) throw new InputError("A newer version of this deck was approved while the file was uploading. The file is in Drive, but build it again from the new version.");
-    return { deck_url: url, message: "Uploaded to the team's Drive. The link is on the prospect in the portal." };
+    return { deck_url: url, message: "Uploaded to the event's folder in the team's Drive, replacing any older copy (moved to Drive's trash). The link is on the prospect in the portal." };
   } catch (error) {
     // Let them retry with the same link while it is still valid, unless the deck moved on.
     if (!(error instanceof InputError && /newer version/.test(error.message))) {

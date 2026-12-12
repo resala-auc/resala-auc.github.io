@@ -249,8 +249,10 @@ Slides. If LibreOffice isn't available, say the visual check was skipped.
 `"slides"` unless the user wants a .pptx kept as is). From your code, send the file
 to `upload_url` with **PUT**, the file as the body, and the `content_type` it gives.
 The reply has `deck_url`. The link works once, for 10 minutes: don't show it to the
-user or save it anywhere. Show the user the `deck_url`: the deck is in the team's
-Drive and on the prospect in the portal.
+user or save it anywhere. Show the user the `deck_url`: the deck is in the event's
+folder in the team's Drive and on the prospect in the portal. Each company has one
+file per event: uploading a fixed version replaces the old one (it goes to Drive's
+trash), so never ask the user to delete duplicates by hand.
 
 **If the upload fails:**
 - *The connection is refused or blocked* (common in the Claude app): give the user

@@ -814,7 +814,10 @@ async function viewLibrary() {
       </table></div>
     </div>
     ${can("head") ? html`<div class="card"><h2>Google Sheet copy</h2><p>A read-only copy of the pipelines and companies (no contacts or notes) updates every night. Update it now if someone needs it fresh.</p>
-      <button type="button" class="btn btn-ghost" data-action="export">Update the Sheet now</button> <span id="export-msg"></span></div>` : ""}`;
+      <button type="button" class="btn btn-ghost" data-action="export">Update the Sheet now</button> <span id="export-msg"></span></div>
+    <div class="card"><h2>Decks in Drive</h2><p>Each event has its own folder in the team's Shared Drive, with one deck per company. A new version replaces the old one, which goes to Drive's trash for 30 days.</p>
+      <p class="small muted">Tidy puts every company's current deck in its event's folder and moves older copies and re-uploads to the trash.</p>
+      <div class="row-actions"><button type="button" class="btn btn-ghost" data-action="tidy-decks">Tidy the decks folder</button><span data-msg></span></div></div>` : ""}`;
 }
 
 async function viewCompany(domain) {
@@ -966,6 +969,12 @@ const handlers = {
     const search = document.getElementById("pipe-search");
     if (search) search.value = "";
     applyPipelineFilter();
+  },
+  "tidy-decks": async (el) => {
+    const msg = el.closest(".row-actions").querySelector("[data-msg]");
+    set(msg, "Tidying… (can take a minute)");
+    const r = await call("tidy_decks");
+    flash(msg, true, r.message);
   },
   "copy-ask": async (el) => {
     const text = el.closest(".ask-box").querySelector("[data-ask]").textContent.trim();

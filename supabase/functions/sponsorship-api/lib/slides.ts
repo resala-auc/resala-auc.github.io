@@ -296,9 +296,10 @@ export async function buildDeck(deck: Row, event: Row, folderId = deckFolder()):
     "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/presentations",
   ]);
-  const name = `${deck.company} × Resala AUC: ${event.title}`.slice(0, 200);
-  const file = await google(token, "https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id", {
-    name, parents: [folderId], mimeType: "application/vnd.google-apps.presentation",
+  const name = deckFileName(deck.company, event.title);
+  const folder = await eventFolder(token, folderId, event.title);
+  const file = await google(token, `${DRIVE}?supportsAllDrives=true&fields=id`, {
+    name, parents: [folder], mimeType: "application/vnd.google-apps.presentation",
   });
   const id = encodeURIComponent(file.id);
   const slidesApi = `https://slides.googleapis.com/v1/presentations/${id}`;
@@ -309,6 +310,7 @@ export async function buildDeck(deck: Row, event: Row, folderId = deckFolder()):
   const requests = slideRequests(deckSlides(deck, event), 0, prefix, palette(themeFor(deck, event)), `Resala AUC × ${deck.company} · ${event.title}`);
   for (const s of existing as Row[]) requests.push({ deleteObject: { objectId: s.objectId } });
   await google(token, `${slidesApi}:batchUpdate`, { requests });
+  await trashOlderCopies(token, file.id, name, [folder, folderId]);
   return `https://docs.google.com/presentation/d/${id}/edit`;
 }
 
@@ -319,17 +321,20 @@ export const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presenta
  * Puts a deck file Claude built into the deck folder and returns its link.
  * "slides" converts it to Google Slides (editable by the team); "pptx" keeps the file as is.
  */
-export async function uploadDeckFile(bytes: Uint8Array, name: string, format: DeckFormat, folderId = deckFolder()): Promise<string> {
+export async function uploadDeckFile(
+  bytes: Uint8Array, name: string, format: DeckFormat, eventTitle: string, folderId = deckFolder(),
+): Promise<string> {
   if (!folderId) {
     throw new InputError("Deck uploads aren't set up yet: the President needs to set SPONSORSHIP_DECK_FOLDER_ID (see the plugin README).");
   }
   const token = await googleAccessToken(["https://www.googleapis.com/auth/drive"]);
+  const folder = await eventFolder(token, folderId, eventTitle);
   // Resumable upload: one call for the details, one for the bytes (no 5 MB cap).
   const start = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,webViewLink", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": PPTX_TYPE },
     body: JSON.stringify({
-      name: name.slice(0, 200), parents: [folderId],
+      name: name.slice(0, 200), parents: [folder],
       mimeType: format === "slides" ? "application/vnd.google-apps.presentation" : PPTX_TYPE,
     }),
   });
@@ -341,7 +346,105 @@ export async function uploadDeckFile(bytes: Uint8Array, name: string, format: De
   const text = await put.text();
   if (!put.ok) throw explain(put.status, text);
   const file = JSON.parse(text);
+  await trashOlderCopies(token, file.id, name.slice(0, 200), [folder, folderId]);
   return format === "slides"
     ? `https://docs.google.com/presentation/d/${encodeURIComponent(file.id)}/edit`
     : String(file.webViewLink ?? `https://drive.google.com/file/d/${encodeURIComponent(file.id)}/view`);
+}
+
+/* ---------- One folder per event, one file per company ---------- */
+
+const DRIVE = "https://www.googleapis.com/drive/v3/files";
+const FOLDER_TYPE = "application/vnd.google-apps.folder";
+
+/** The deck's file name. The same company and event always get the same name, so older copies can be found. */
+export function deckFileName(company: string, eventTitle: string): string {
+  return `${company} × Resala AUC: ${eventTitle}`.slice(0, 200);
+}
+
+/** A value inside a Drive search, quoted. */
+const quoted = (v: string) => `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+
+/** The file id inside a Google Slides or Drive link, or "" if there isn't one. */
+export function driveFileId(url: string | null | undefined): string {
+  return /\/d\/([A-Za-z0-9_-]{10,})/.exec(String(url ?? ""))?.[1] ?? "";
+}
+
+async function driveSearch(token: string, query: string): Promise<Row[]> {
+  const url = `${DRIVE}?supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives&orderBy=createdTime` +
+    `&pageSize=100&fields=${encodeURIComponent("files(id,name,parents)")}&q=${encodeURIComponent(query)}`;
+  return (await google(token, url)).files ?? [];
+}
+
+async function drivePatch(token: string, id: string, params: string, body: Row): Promise<void> {
+  const response = await fetch(`${DRIVE}/${encodeURIComponent(id)}?supportsAllDrives=true${params}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (!response.ok) throw explain(response.status, text);
+}
+
+/** The event's folder inside the deck folder, made the first time. Named after the event. */
+export async function eventFolder(token: string, root: string, eventTitle: string): Promise<string> {
+  const name = eventTitle.replace(/[\r\n]+/g, " ").trim().slice(0, 200) || "Event";
+  const found = await driveSearch(token,
+    `${quoted(root)} in parents and name = ${quoted(name)} and mimeType = '${FOLDER_TYPE}' and trashed = false`);
+  if (found.length) return found[0].id;
+  const made = await google(token, `${DRIVE}?supportsAllDrives=true&fields=id`, { name, parents: [root], mimeType: FOLDER_TYPE });
+  return made.id;
+}
+
+/**
+ * Moves other files with this deck's name (older versions, re-uploads) to the
+ * Drive trash, where they stay 30 days. Never fails the upload: the new file is
+ * already in place.
+ */
+async function trashOlderCopies(token: string, keepId: string, name: string, folders: string[]): Promise<number> {
+  try {
+    const inFolders = [...new Set(folders)].map((f) => `${quoted(f)} in parents`).join(" or ");
+    const copies = await driveSearch(token,
+      `(${inFolders}) and name = ${quoted(name)} and mimeType != '${FOLDER_TYPE}' and trashed = false`);
+    let n = 0;
+    for (const f of copies) {
+      if (f.id === keepId) continue;
+      await drivePatch(token, f.id, "", { trashed: true });
+      n++;
+    }
+    return n;
+  } catch (error) {
+    console.error("Couldn't move older deck copies to the trash:", error);
+    return 0;
+  }
+}
+
+/**
+ * Tidies the deck folder: each company's current deck goes into its event's
+ * folder, and other files with the same name go to the Drive trash.
+ */
+export async function tidyDeckFolder(
+  decks: { company: string; title: string; deck_url: string }[], root = deckFolder(),
+): Promise<{ moved: number; trashed: number; skipped: number }> {
+  if (!root) throw new InputError("Deck uploads aren't set up yet: the President needs to set SPONSORSHIP_DECK_FOLDER_ID (see the plugin README).");
+  const token = await googleAccessToken(["https://www.googleapis.com/auth/drive"]);
+  const result = { moved: 0, trashed: 0, skipped: 0 };
+  const folders = new Map<string, string>();
+  for (const d of decks) {
+    const id = driveFileId(d.deck_url);
+    if (!id) { result.skipped++; continue; }
+    let folder = folders.get(d.title);
+    if (!folder) { folder = await eventFolder(token, root, d.title); folders.set(d.title, folder); }
+    let parents: string[] = [];
+    try {
+      parents = (await google(token, `${DRIVE}/${encodeURIComponent(id)}?supportsAllDrives=true&fields=parents,trashed`)).parents ?? [];
+    } catch { result.skipped++; continue; } // gone, or outside the team's Drive
+    const name = deckFileName(d.company, d.title);
+    if (!parents.includes(folder)) {
+      await drivePatch(token, id, `&addParents=${encodeURIComponent(folder)}&removeParents=${encodeURIComponent(parents.join(","))}`, { name });
+      result.moved++;
+    }
+    result.trashed += await trashOlderCopies(token, id, name, [folder, root]);
+  }
+  return result;
 }

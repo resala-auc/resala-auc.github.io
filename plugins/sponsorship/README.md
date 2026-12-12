@@ -157,8 +157,11 @@ Counters live in `sp_rate`; the nightly job prunes them.
 designed `.pptx` by the skill's Design rules, asks `get_deck_upload_link` for a
 one-time link (10 minutes, one approved deck, only the owner, the deck's author or a
 Head), and PUTs the file there. The server checks it's a PowerPoint (15 MB max),
-puts it in the deck folder as the service account (converted to Google Slides, or
-kept as .pptx), and saves the link on the prospect. The link's secret is stored
+puts it in the event's folder inside the deck folder (made the first time) as the
+service account (converted to Google Slides, or kept as .pptx), and saves the link on
+the prospect. One file per company and event: once the new file is in, older files
+with the same name go to Drive's trash (30 days). "Tidy the decks folder" (Companies
+page, Heads) moves existing decks into their event folders and trashes duplicates. The link's secret is stored
 hashed and works once; a newer approved deck makes old links fail. In the Claude
 app, code execution must be allowed to reach `upnmxdgqdkvgzfwqaicb.supabase.co`
 (Settings → Capabilities); otherwise Claude hands over the file to drag into Drive.

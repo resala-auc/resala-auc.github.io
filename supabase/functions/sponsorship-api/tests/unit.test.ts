@@ -238,3 +238,13 @@ Deno.test("deck uploads: only real PowerPoint files", async () => {
   assert(!looksLikePptx(make([0x25, 0x50, 0x44, 0x46], "ppt/presentation.xml")), "not a zip");
   assert(!looksLikePptx(new Uint8Array(10)));
 });
+
+Deno.test("deck files: one name per company and event, file ids from links", async () => {
+  const { deckFileName, driveFileId } = await import("../lib/slides.ts");
+  assertEquals(deckFileName("Savola", "Ramadan Packs 2027"), "Savola × Resala AUC: Ramadan Packs 2027");
+  assertEquals(deckFileName("Savola", "Ramadan Packs 2027"), deckFileName("Savola", "Ramadan Packs 2027"));
+  assertEquals(driveFileId("https://docs.google.com/presentation/d/1AbC_def-GHIjkl/edit"), "1AbC_def-GHIjkl");
+  assertEquals(driveFileId("https://drive.google.com/file/d/1AbC_def-GHIjkl/view?usp=drivesdk"), "1AbC_def-GHIjkl");
+  assertEquals(driveFileId("https://example.com/x"), "");
+  assertEquals(driveFileId(null), "");
+});

@@ -785,8 +785,9 @@ Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opt
   await assertRejects(() => receiveDeckUpload(sql, secret, pptx, () => Promise.reject(new Error("Google 500"))), Error, "Google 500");
 
   let uploads = 0;
-  const fake = (bytes: Uint8Array, name: string, format: string) => {
+  const fake = (bytes: Uint8Array, name: string, format: string, eventTitle: string) => {
     uploads++;
+    assertEquals(eventTitle, "Ramadan Packs 2027"); // the event's folder
     assertEquals(bytes.length, pptx.length);
     assertEquals(name, "Banque Misr × Resala AUC: Ramadan Packs 2027");
     assertEquals(format, "slides");

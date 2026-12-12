@@ -10,7 +10,7 @@ import { z } from "./deps.ts";
 import { INTERESTS, STAGES } from "./schemas.ts";
 import { decide, describeConnect } from "./oauth.ts";
 import { exportMirror } from "./sheet.ts";
-import { buildDeck } from "./slides.ts";
+import { buildDeck, tidyDeckFolder } from "./slides.ts";
 import { eventBySlug, listEvents } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
 
@@ -125,6 +125,15 @@ export async function handle(
     }
     case "prospect_update":
       return await updateProspect(sql, caller, body);
+    case "tidy_decks": {
+      requireRole(caller, "head", "tidy the decks folder");
+      const decks = await sql`
+        select c.name as company, e.title, p.deck_url from sp_prospects p
+        join sp_companies c on c.id = p.company_id join sp_events e on e.id = p.event_id
+        where p.deck_url is not null order by e.title, c.name`;
+      const r = await tidyDeckFolder(decks as unknown as { company: string; title: string; deck_url: string }[]);
+      return { ...r, message: `Done. ${r.moved} moved into event folders, ${r.trashed} older copies moved to Drive's trash${r.skipped ? `, ${r.skipped} couldn't be found` : ""}.` };
+    }
     case "deck_build": {
       const input = parse(z.object({ id: Id, again: z.boolean().default(false) }), body);
       return await makeDeck(sql, caller, input.id, input.again);
@@ -262,7 +271,7 @@ export async function handle(
 /**
  * Makes the prospect's approved deck into Google Slides (owner or a head).
  * One build at a time per prospect; a finished one is returned as is unless
- * `again` (the old file stays in Drive).
+ * `again` (then the older file goes to Drive's trash).
  */
 export async function makeDeck(
   sql: Sql, caller: Caller, id: string, again: boolean, build = buildDeck,
