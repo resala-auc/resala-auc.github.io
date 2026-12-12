@@ -122,6 +122,8 @@ export async function handle(
                p.stage, p.proposed_stage, p.owner_email, p.last_contact, p.updated_at,
                p.deck, p.deck_url, p.deck_made_at, p.interest, p.deck_sent_on,
                exists(select 1 from sp_fact_sheets s where s.company_id = c.id) as has_fact_sheet,
+               (select s.sheet->'public_contacts' from sp_fact_sheets s where s.company_id = c.id
+                 order by s.verified_at desc limit 1) as public_contacts,
                exists(select 1 from sp_drafts d where d.event_id = p.event_id and d.company_id = c.id
                         and d.kind = 'personalized_deck' and d.status = 'awaiting_approval') as deck_pending,
                ${showContacts ? sql`p.contact_name, p.contact_email, p.contact_phone, p.notes,` : sql``}

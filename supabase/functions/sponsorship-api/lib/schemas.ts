@@ -82,6 +82,22 @@ export const ProspectList = z.object({
   not_included: z.array(text(600)).max(20).describe("Companies considered but left out, and why.").optional(),
 });
 
+/** A way to reach the company, as the company or the person published it. */
+export const CONTACT_CHANNELS = ["email", "phone", "linkedin", "website", "form", "other"] as const;
+const PublicContact = z.object({
+  channel: z.enum(CONTACT_CHANNELS),
+  value: z.string().trim().min(1).max(300)
+    .describe("Exactly as published: the email, the phone number, or the link (LinkedIn page, contact page, sponsorship form)."),
+  label: z.string().trim().max(160).default("")
+    .describe('Who or what it reaches, e.g. "CSR team", "Foundation inbox", "Head of Sustainability (Mona Adel)", "Company LinkedIn page".'),
+  source_url: SourceUrl.describe("The public page where this was published. Never a guessed email."),
+}).superRefine((c, ctx) => {
+  const bad = (message: string) => ctx.addIssue({ code: "custom", path: ["value"], message });
+  if (c.channel === "email" && !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(c.value)) bad("Must be one email address.");
+  if (c.channel === "phone" && !/^\+?[\d\s().-]{5,25}$/.test(c.value)) bad("Must be one phone number.");
+  if (["linkedin", "website", "form"].includes(c.channel) && !isHttpUrl(c.value)) bad("Must be an http(s) link.");
+});
+
 export const FactSheet = z.object({
   company: text(120),
   domain: text(120).describe("Egypt website domain, or '<global-domain>-egypt' if only a global site exists."),
@@ -96,6 +112,8 @@ export const FactSheet = z.object({
   angle_source_urls: z.array(SourceUrl).max(10),
   package_fit: z.string().trim().max(60).optional()
     .describe("The name of the approved package this company fits best, judged from the research, if the event has packages."),
+  public_contacts: z.array(PublicContact).max(15).default([])
+    .describe("How to reach the company: only emails, phones and links that are published on a public page (source_url). The only place in the sheet for contact details."),
 });
 
 export const ProspectAngle = z.object({
@@ -235,9 +253,10 @@ export const DRAFT_SCHEMAS = {
 export type DraftKind = keyof typeof DRAFT_SCHEMAS;
 
 /**
- * Validates a draft payload: shape, size, and no contact details anywhere
- * (Claude must never store emails or phone numbers). Returns the parsed value
- * or a readable message Claude can act on.
+ * Validates a draft payload: shape, size, and no contact details outside a
+ * fact sheet's public_contacts (published channels, each with its source).
+ * Contacts typed by people in the portal never reach Claude. Returns the
+ * parsed value or a readable message Claude can act on.
  */
 export function checkDraft(kind: DraftKind, payload: unknown): { ok: true; value: unknown } | { ok: false; error: string } {
   const parsed = DRAFT_SCHEMAS[kind].safeParse(payload);
@@ -247,6 +266,7 @@ export function checkDraft(kind: DraftKind, payload: unknown): { ok: true; value
     return { ok: false, error: `The ${kind} is not in the right format: ${issues}` };
   }
   const json = JSON.stringify(parsed.data);
+  const scanned = kind === "fact_sheet" ? JSON.stringify({ ...(parsed.data as Record<string, unknown>), public_contacts: [] }) : json;
   const maxBytes = MAX_BYTES_BY_KIND[kind] ?? MAX_PAYLOAD_BYTES;
   if (new TextEncoder().encode(json).length > maxBytes) {
     return { ok: false, error: `The ${kind} is too long (over ${maxBytes / 1000} KB). Shorten it.` };
@@ -254,13 +274,14 @@ export function checkDraft(kind: DraftKind, payload: unknown): { ok: true; value
   // Source links are full of digits (article ids), so they skip the phone
   // check, but an email or a WhatsApp chat link in one is still a contact.
   const URL_FIELDS = /"(?:source_url|source_urls|angle_source_urls|source)":(?:"[^"]*"|\[[^\]]*\])/g;
-  const urls = (json.match(URL_FIELDS) ?? []).join(" ");
+  const urls = (scanned.match(URL_FIELDS) ?? []).join(" ");
   const contacts = [
-    ...findContacts(json.replace(URL_FIELDS, "")),
+    ...findContacts(scanned.replace(URL_FIELDS, "")),
     ...(urls.match(/[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}|wa\.me\/\S*?(?=")|whatsapp\.com\/send\S*?(?=")/gi) ?? []),
   ];
   if (contacts.length) {
-    return { ok: false, error: `Remove contact details before saving (found: ${contacts.slice(0, 3).join(", ")}). People add contacts in the portal.` };
+    const where = kind === "fact_sheet" ? " Published ones go in public_contacts, each with the page it is published on." : "";
+    return { ok: false, error: `Remove contact details before saving (found: ${contacts.slice(0, 3).join(", ")}).${where} People add private contacts in the portal.` };
   }
   return { ok: true, value: parsed.data };
 }

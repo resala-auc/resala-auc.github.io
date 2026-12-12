@@ -291,6 +291,18 @@ function claims(title, list) {
   return html`<p><strong>${title}</strong></p><ul class="claims">${list.map((c) => html`<li>${c.text}${c.date ? html` <span class="muted">(${c.date})</span>` : ""}<br>${link(c.source_url)}</li>`)}</ul>`;
 }
 
+// How to reach a company: published channels only, each with the page it came from.
+const CHANNEL_LABEL = { email: "Email", phone: "Phone", linkedin: "LinkedIn", website: "Website", form: "Form", other: "Other" };
+function reachValue(c) {
+  if (c.channel === "email") return /^[^\s@"<>]+@[^\s@"<>]+\.[A-Za-z]{2,}$/.test(c.value) ? html`<a href="mailto:${c.value}">${c.value}</a>` : c.value;
+  if (c.channel === "phone") return html`<a href="tel:${c.value.replace(/[^\d+]/g, "")}">${c.value}</a>`;
+  return safeUrl(c.value) ? link(c.value, c.value.replace(/^https?:\/\/(www\.)?/, "").slice(0, 60)) : c.value;
+}
+function reach(list, title = "How to reach them") {
+  if (!list?.length) return "";
+  return html`<p><strong>${title}</strong> <span class="small muted">(published, so check before using)</span></p><ul class="claims">${list.map((c) => html`<li><span class="chip">${CHANNEL_LABEL[c.channel] ?? c.channel}</span> ${reachValue(c)}${c.label ? html` · ${c.label}` : ""}<br>${link(c.source_url, "where it's published")}</li>`)}</ul>`;
+}
+
 // A proof point's source: a link, or "event brief" / "organizer" as text.
 const proof = (list) => list?.length ? html`<ul class="claims">${list.map((x) => html`<li>${x.text}<br>${safeUrl(x.source) ? link(x.source) : html`<span class="small muted">from the ${x.source}</span>`}</li>`)}</ul>` : "";
 
@@ -399,6 +411,7 @@ function draftDetails(d) {
       ${claims("Past student / NGO sponsorships", p.past_student_or_ngo_sponsorships)}
       ${p.size_signal ? claims("Size", [p.size_signal]) : ""}
       ${claims("Recent news", p.recent_news)}
+      ${reach(p.public_contacts)}
       ${p.unknowns?.length ? html`<p><strong>Couldn't find</strong></p><ul class="claims">${p.unknowns.map((t) => html`<li>${t}</li>`)}</ul>` : ""}
       <p><strong>Angle for ${d.event_title}</strong><br>${p.angle_for_this_event}</p>
       ${p.package_fit ? html`<p class="small"><strong>Fits package</strong>: ${p.package_fit}</p>` : ""}
@@ -740,6 +753,7 @@ function prospectRow(p) {
             <h4>About</h4>
             <p><strong>Why they fit</strong>: ${p.why_fit || "—"}</p>
             <p><strong>Angle</strong>: ${p.angle || "—"}</p>
+            ${reach(p.public_contacts)}
             <p class="small">${p.has_fact_sheet ? html`<a href="#company/${encodeURIComponent(p.domain)}">Read the fact sheet</a>` : html`<span class="muted">No fact sheet yet. Ask Claude for one (<code>/fact-sheet</code>).</span>`}</p>
             ${deckSection(p, stageEditable)}
           </section>
@@ -754,6 +768,7 @@ function prospectRow(p) {
                   : html`<p class="small muted">Stage: ${STAGE_LABEL[p.stage]} · ${INTEREST_LABEL[p.interest ?? "unknown"]} (the owner or a Head changes these)</p>`}
                 ${can("head") ? html`<label>Owner <input type="email" data-field="owner_email" value="${p.owner_email ?? ""}" placeholder="name@aucegypt.edu"></label>` : ""}
                 ${contacts ? html`
+                  <p class="small muted">Your contacts below stay in the portal: Claude never sees them.</p>
                   <label>Contact name <input type="text" data-field="contact_name" value="${p.contact_name}" maxlength="200"></label>
                   <label>Contact email <input type="email" data-field="contact_email" value="${p.contact_email}" maxlength="200"></label>
                   <label>Contact phone <input type="text" data-field="contact_phone" value="${p.contact_phone}" maxlength="60"></label>
@@ -855,6 +870,7 @@ async function viewCompany(domain) {
         ${claims("Past student / NGO sponsorships", s.sheet.past_student_or_ngo_sponsorships)}
         ${s.sheet.size_signal ? claims("Size", [s.sheet.size_signal]) : ""}
         ${claims("Recent news", s.sheet.recent_news)}
+        ${reach(s.sheet.public_contacts)}
         ${s.sheet.unknowns?.length ? html`<p><strong>Couldn't find</strong></p><ul class="claims">${s.sheet.unknowns.map((t) => html`<li>${t}</li>`)}</ul>` : ""}
         ${sheets.length > 1 ? html`<p class="small muted">${sheets.length - 1} older version(s) kept.</p>` : ""}` : html`<p class="notice">No approved fact sheet yet.</p>`}
       ${can("head") ? html`<div class="row-actions">

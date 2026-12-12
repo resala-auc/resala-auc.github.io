@@ -696,6 +696,50 @@
         "description": "The name of the approved package this company fits best, judged from the research, if the event has packages.",
         "type": "string",
         "maxLength": 60
+       },
+       "public_contacts": {
+        "default": [],
+        "description": "How to reach the company: only emails, phones and links that are published on a public page (source_url). The only place in the sheet for contact details.",
+        "maxItems": 15,
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "channel": {
+           "type": "string",
+           "enum": [
+            "email",
+            "phone",
+            "linkedin",
+            "website",
+            "form",
+            "other"
+           ]
+          },
+          "value": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 300,
+           "description": "Exactly as published: the email, the phone number, or the link (LinkedIn page, contact page, sponsorship form)."
+          },
+          "label": {
+           "default": "",
+           "description": "Who or what it reaches, e.g. \"CSR team\", \"Foundation inbox\", \"Head of Sustainability (Mona Adel)\", \"Company LinkedIn page\".",
+           "type": "string",
+           "maxLength": 160
+          },
+          "source_url": {
+           "type": "string",
+           "maxLength": 2000,
+           "description": "The public page where this was published. Never a guessed email."
+          }
+         },
+         "required": [
+          "channel",
+          "value",
+          "source_url"
+         ]
+        }
        }
       },
       "required": [

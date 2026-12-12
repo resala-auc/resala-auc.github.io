@@ -66,11 +66,32 @@ Use web search and open the pages. Good sources:
   university events".
 - Include dates where the source gives them ("2024 Ramadan campaign"). Old facts are
   fine if they're labelled as old.
-- **No contact details at all:** no employee names, emails, phone numbers or personal
-  profiles. That includes the "CSR manager's name". The server rejects emails and
-  phone numbers; the team adds contacts in the portal.
+- **Contact details go only in `public_contacts`** (see "How to reach them" below),
+  never in the claims, the angle or the unknowns. The server rejects them anywhere
+  else.
 - If you can't find something, put it in `unknowns`. An honest gap is a good result.
   Public data on many Egyptian companies is thin; that's expected.
+
+### How to reach them
+
+Look for how the team can reach the company about sponsorship, and save each one in
+`public_contacts` with the page it is published on (`source_url`):
+- `email` / `phone`: the ones the company publishes, best first: a CSR, sustainability,
+  foundation, sponsorship, marketing or communications address, then the general one.
+- `linkedin`: the company's LinkedIn page; the public profile of the person in charge
+  of CSR or sponsorships if one is easy to find.
+- `website` / `form`: the contact page, the foundation's site, a sponsorship or
+  donation request form.
+- `label` says who or what it reaches ("CSR team", "Foundation inbox",
+  "Head of Sustainability (name)").
+
+Only what is **published** on a page you opened, copied exactly. **Never guess or
+build an email** from a name pattern (firstname.lastname@...), and never take one
+from a leaked list or a people-search site. Nothing found is fine: say so in
+`unknowns` ("no published sponsorship contact").
+
+Contacts the team types in the portal (and the team's notes) are private: you never
+see them, and you don't ask for them.
 
 ## Step 3: The angle for this event
 

@@ -14,7 +14,7 @@ Cairo chapter of Resala, an Egyptian volunteer charity. The system has:
 
 - **The portal**, https://resala-auc.github.io/sponsorship/ : the team's website.
   People sign in with Google. Heads approve drafts there, the pipeline lives there,
-  and contact details are kept there only.
+  and the team's private contacts are kept there only.
 - **The connector**: lets Claude read events and the company library, and save drafts
   (event briefs, prospect lists, fact sheets, pitches, decks) and conversation logs.
   Nothing Claude saves counts until a Head approves it in the portal.
@@ -129,7 +129,7 @@ Troubleshooting). If anything fails, see Troubleshooting.
 | A brief for a new event (share the proposal or flyer) | `event-brief` | Saved for a Head to approve |
 | The tiers and in-kind packages | `sponsorship-packages` | Priced from real costs; a Head approves. Run again after the research to review them |
 | Sponsors for an event | `prospect-list` | 20-30 companies (up to 60) with sources and the package each fits; a Head approves |
-| Research on companies | `fact-sheet` | Every fact has a link; reused across events |
+| Research on companies | `fact-sheet` | Every fact has a link, plus how to reach them (published channels only); reused across events |
 | The event's pitch and outreach email | `general-pitch` | A Head approves; shows on the event page |
 | "I talked to <company>…" (paste notes or the chat) | `log-update` | Saved straight away, contacts removed |
 | A deck for one company | `personalized-deck` | Claude builds the designed slides and uploads them; a Head approves the slides; then it's ready to send |
@@ -140,8 +140,10 @@ In the app, just ask in plain words.
 
 **The rules:**
 - Nothing counts until a **Head approves** it in the portal (Approvals).
-- **Contact details never go to Claude.** Names, phones and emails of sponsor people
-  are added on the prospect in the portal, where only the team sees them.
+- **Private contacts never go to Claude.** Names, phones and emails the team gets
+  directly (or from a chat) are added on the prospect in the portal, where only the
+  team sees them. Claude only collects what companies publish (their CSR email, contact
+  page, LinkedIn), each with its source, in the fact sheet's "How to reach them".
 - Every fact needs a source; "couldn't find" is a fine answer, guessing isn't.
 - Decks follow the team's design (navy and gold, from the Back to School × Arrw
   proposal); share the event's flyer and they pick up its colors too. Claude builds the

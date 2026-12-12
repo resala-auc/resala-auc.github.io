@@ -13,7 +13,7 @@ https://resala-auc.github.io/sponsorship/
 | `/event-brief` | Turns an event idea, notes or a proposal PDF into a structured brief |
 | `/sponsorship-packages` | Designs the event's money tiers and in-kind packages, priced from real costs. Run again after the research to review them |
 | `/prospect-list` | Finds companies likely to sponsor the event (20-30 usually, up to 60 per list), each with a fit score, source links and the package it fits |
-| `/fact-sheet` | Writes a fully sourced fact sheet on each approved company, plus the angle for this event. Reuses the shared library when a sheet is still current |
+| `/fact-sheet` | Writes a fully sourced fact sheet on each approved company, plus the angle for this event and how to reach them (published emails, phones, LinkedIn, contact pages, each with its source). Reuses the shared library when a sheet is still current |
 | `/general-pitch` | Writes the event's pitch (the story, what sponsors get, proof) and a first-contact email |
 | `/log-update` | Logs a call, meeting or WhatsApp chat with a sponsor: what they care about, their objections and asks, and the next step (contact details are never saved) |
 | `/personalized-deck` | Makes the deck for one company from the pitch, its fact sheet and what it said in discussions: Claude builds the designed slides and uploads them for a Head to review as slides. Approved, the deck is ready to send (Google Slides in the event's Drive folder) |
@@ -90,9 +90,10 @@ the President removes you, or after 90 days without use.
 ## Rules the skills follow, and you should too
 
 - Every fact has a link. Heads click through the sources before approving.
-- Claude never sends or saves contact details (names, emails, phones). The server
-  refuses them in drafts and strips them from updates. Add contacts in the portal,
-  where only the team sees them.
+- Claude saves only **published** contact details: in a fact sheet's "How to reach
+  them", each with the page it was published on (never a guessed email). Contacts the
+  team types in the portal, the team's notes, and contacts in pasted chats stay
+  private: Claude never sees them (the server strips them from updates).
 - "Unknowns" means the information wasn't found. Don't fill the gaps with guesses.
 - Nothing Claude saves reaches the library or pipeline until a Head approves it.
 
@@ -100,7 +101,7 @@ the President removes you, or after 90 days without use.
 
 | Role | Can |
 |---|---|
-| viewer | Read the portal (no contact details) and use Claude read-only |
+| viewer | Read the portal (no private contacts or notes) and use Claude read-only |
 | member | Run every skill, edit contacts and notes, own prospects |
 | head | Everything a member can, plus approve or reject drafts and manage events |
 | admin | The President: everything, plus adding people and setting roles |

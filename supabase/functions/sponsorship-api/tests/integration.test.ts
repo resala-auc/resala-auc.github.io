@@ -174,8 +174,22 @@ Deno.test({ name: "Full flow: brief -> list -> fact sheet -> update, with approv
   assertEquals(event.prospects.map((p: { domain: string }) => p.domain).sort(), ["banquemisr.com", "cibeg.com"]);
   assert(!("contact_email" in event.prospects[0]));
 
+  // Published contacts are kept in public_contacts, each with its source; anywhere else they are refused.
+  const reachBM = [
+    { channel: "email", value: "csr@banquemisr.com", label: "CSR team", source_url: "https://banquemisr.com/csr" },
+    { channel: "phone", value: "+20 2 1234 5678", label: "Head office", source_url: "https://banquemisr.com/contact" },
+    { channel: "linkedin", value: "https://www.linkedin.com/company/banque-misr", source_url: "https://www.linkedin.com/company/banque-misr" },
+  ];
+  const strayEmail = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: { ...sheet("banquemisr.com"), unknowns: ["Write to csr@banquemisr.com"] } });
+  assert(strayEmail.isError); assertStringIncludes(strayEmail.text, "public_contacts");
+  const badReach = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: { ...sheet("banquemisr.com"), public_contacts: [{ channel: "email", value: "call the bank", source_url: "https://banquemisr.com" }] } });
+  assert(badReach.isError, badReach.text);
+  const noSource = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: { ...sheet("banquemisr.com"), public_contacts: [{ channel: "email", value: "csr@banquemisr.com" }] } });
+  assert(noSource.isError, noSource.text);
+
   // Approving twice at once: exactly one wins.
-  const fs1 = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: sheet("banquemisr.com") });
+  const fs1 = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: { ...sheet("banquemisr.com"), public_contacts: reachBM } });
+  assert(!fs1.isError, fs1.text);
   assertEquals(fs1.value.kind, "fact_sheet");
   const races = await Promise.allSettled([
     approveDraft(sql, head, fs1.value.draft_id, {}, 90), approveDraft(sql, admin, fs1.value.draft_id, {}, 90),
@@ -184,6 +198,7 @@ Deno.test({ name: "Full flow: brief -> list -> fact sheet -> update, with approv
   assertEquals((await sql`select count(*)::int as n from sp_fact_sheets`)[0].n, 1);
   const library = (await tool(token, "get_fact_sheet", { domain: "banquemisr.com" })).value;
   assertEquals(library.stale, false); assert(!("angle_for_this_event" in library.sheet));
+  assertEquals(library.sheet.public_contacts.map((c: { value: string }) => c.value), reachBM.map((c) => c.value));
 
   // A current sheet is reused: only the angle is saved.
   const fs2 = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: sheet("banquemisr.com", "New angle") });
@@ -198,7 +213,7 @@ Deno.test({ name: "Full flow: brief -> list -> fact sheet -> update, with approv
   assertEquals(fs3.value.kind, "fact_sheet");
 
   // Edited approval is recorded.
-  await approveDraft(sql, head, fs3.value.draft_id, { payload: { ...sheet("banquemisr.com"), unknowns: ["Budget", "Contact person"] } }, 90);
+  await approveDraft(sql, head, fs3.value.draft_id, { payload: { ...sheet("banquemisr.com"), unknowns: ["Budget", "Contact person"], public_contacts: reachBM } }, 90);
   assertEquals((await sql`select edited from sp_drafts where id = ${fs3.value.draft_id}`)[0].edited, true);
 
   // Rejection needs a reason, and Claude can read it back.
@@ -246,6 +261,14 @@ Deno.test({ name: "Full flow: brief -> list -> fact sheet -> update, with approv
   assert(!("contact_email" in vp.body.prospects[0]));
   const mp = await portal(member, "pipeline", { event_slug: slug });
   assert(mp.body.prospects.some((x: { contact_email: string }) => x.contact_email === "sara@bm.com.eg"));
+  // Published contacts show on the row for everyone; the team's own contacts never reach Claude.
+  const vrow = vp.body.prospects.find((x: { domain: string }) => x.domain === "banquemisr.com");
+  assertEquals(vrow.public_contacts[0].value, "csr@banquemisr.com");
+  await portal(member, "prospect_update", { id: p.id, notes: "Sara prefers WhatsApp" });
+  for (const [name, args] of [["get_prospect", { event_slug: slug, domain: "banquemisr.com" }], ["get_event", { event_slug: slug }], ["get_fact_sheet", { domain: "banquemisr.com" }]] as const) {
+    const seen = (await tool(token, name, args)).text;
+    assert(!seen.includes("sara@bm.com.eg") && !seen.includes("Sara prefers"), `${name} leaked a private contact`);
+  }
 
   // The Sheet mirror never carries contacts or notes.
   const tabs = await loadMirror(sql);
