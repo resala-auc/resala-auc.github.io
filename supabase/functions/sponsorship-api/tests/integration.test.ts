@@ -228,6 +228,19 @@ Deno.test({ name: "Full flow: brief -> list -> fact sheet -> update, with approv
   assertEquals([after.stage, after.proposed_stage], ["in_discussion", null]);
   assertEquals((await portal(viewer, "prospect_update", { id: p.id, notes: "x" })).status, 403);
 
+  // Where they stand: interest, and the day the deck went out (set by moving to "deck sent").
+  assertEquals((await portal(member, "prospect_update", { id: p.id, interest: "keen" })).status, 400);
+  assertEquals((await portal(member, "prospect_update", { id: p.id, interest: "interested", stage: "deck_sent" })).status, 200);
+  let [stand] = await sql`select interest, deck_sent_on::text as sent from sp_prospects where id = ${p.id}`;
+  assertEquals([stand.interest, stand.sent], ["interested", new Date().toISOString().slice(0, 10)]);
+  assertEquals((await portal(member, "prospect_update", { id: p.id, deck_sent_on: "2026-12-01" })).status, 200);
+  [stand] = await sql`select deck_sent_on::text as sent from sp_prospects where id = ${p.id}`;
+  assertEquals(stand.sent, "2026-12-01");
+  assertEquals((await portal(viewer, "prospect_update", { id: p.id, interest: "maybe" })).status, 403);
+  const standRow = (await portal(viewer, "pipeline", { event_slug: slug })).body.prospects.find((x: { id: string }) => x.id === p.id);
+  assertEquals([standRow.interest, standRow.deck_sent_on?.slice(0, 10)], ["interested", "2026-12-01"]);
+  await sql`update sp_prospects set stage = 'in_discussion' where id = ${p.id}`;
+
   // Viewers see the pipeline without contacts; members see contacts.
   const vp = await portal(viewer, "pipeline", { event_slug: slug });
   assert(!("contact_email" in vp.body.prospects[0]));

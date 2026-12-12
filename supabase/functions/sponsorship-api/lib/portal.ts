@@ -7,7 +7,7 @@ import {
 } from "./auth.ts";
 import { callerByEmail, type Row, type Sql, staleDays, type Tx } from "./db.ts";
 import { z } from "./deps.ts";
-import { STAGES } from "./schemas.ts";
+import { INTERESTS, STAGES } from "./schemas.ts";
 import { decide, describeConnect } from "./oauth.ts";
 import { exportMirror } from "./sheet.ts";
 import { buildDeck } from "./slides.ts";
@@ -110,7 +110,7 @@ export async function handle(
       const prospects = await sql`
         select p.id, c.name as company, c.domain, c.sector, p.fit_score, p.why_fit, p.sponsor_type, p.package_fit, p.angle,
                p.stage, p.proposed_stage, p.owner_email, p.last_contact, p.updated_at,
-               p.deck, p.deck_url, p.deck_made_at,
+               p.deck, p.deck_url, p.deck_made_at, p.interest, p.deck_sent_on,
                exists(select 1 from sp_fact_sheets s where s.company_id = c.id) as has_fact_sheet,
                exists(select 1 from sp_drafts d where d.event_id = p.event_id and d.company_id = c.id
                         and d.kind = 'personalized_deck' and d.status = 'awaiting_approval') as deck_pending,
@@ -307,6 +307,8 @@ async function updateProspect(sql: Sql, caller: Caller, body: Row) {
   const input = parse(z.object({
     id: Id,
     stage: z.enum(STAGES).optional(),
+    interest: z.enum(INTERESTS).optional(),
+    deck_sent_on: OptionalDate,
     accept_proposed: z.boolean().optional(),
     dismiss_proposed: z.boolean().optional(),
     owner_email: z.string().trim().max(200).nullable().optional(),
@@ -334,6 +336,12 @@ async function updateProspect(sql: Sql, caller: Caller, body: Row) {
       if (input.stage !== undefined) stage = input.stage;
       proposed = null;
     }
+    if ((input.interest !== undefined || input.deck_sent_on !== undefined) && !isOwner && !isHead) {
+      throw new AuthError("Only this prospect's owner or a Head can change where it stands.");
+    }
+    // Moving to "deck sent" records the day, unless a day was given.
+    let deckSentOn = input.deck_sent_on === undefined ? p.deck_sent_on : input.deck_sent_on;
+    if (stage === "deck_sent" && p.stage !== "deck_sent" && !deckSentOn) deckSentOn = new Date().toISOString().slice(0, 10);
 
     let owner = p.owner_email;
     if (input.owner_email !== undefined) {
@@ -350,6 +358,7 @@ async function updateProspect(sql: Sql, caller: Caller, body: Row) {
     await tx`
       update sp_prospects set
         stage = ${stage}, proposed_stage = ${proposed}, owner_email = ${owner},
+        interest = ${input.interest ?? p.interest}, deck_sent_on = ${deckSentOn},
         contact_name = ${input.contact_name ?? p.contact_name},
         contact_email = ${input.contact_email ?? p.contact_email},
         contact_phone = ${input.contact_phone ?? p.contact_phone},

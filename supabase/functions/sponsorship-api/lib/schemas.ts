@@ -13,6 +13,7 @@ export const MAX_PROSPECTS_PER_LIST = 60;
 
 export const STAGES = ["approved", "contacted", "in_discussion", "deck_sent", "won", "lost"] as const;
 export const Stage = z.enum(STAGES);
+export const INTERESTS = ["unknown", "interested", "maybe", "not_interested", "no_reply"] as const;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const SourceUrl = z.string().trim().max(2000).refine(isHttpUrl, "Must be an http(s) link to the source page.");

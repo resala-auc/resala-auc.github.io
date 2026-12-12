@@ -19,6 +19,11 @@ const SESSION_KEY = "resala-sponsorship-session";
 try { localStorage.removeItem(SESSION_KEY); } catch {} // left over from the first version
 const STAGES = ["approved", "contacted", "in_discussion", "deck_sent", "won", "lost"];
 const STAGE_LABEL = { approved: "Approved", contacted: "Contacted", in_discussion: "In discussion", deck_sent: "Deck sent", won: "Won", lost: "Lost" };
+const INTERESTS = ["unknown", "interested", "maybe", "not_interested", "no_reply"];
+const INTEREST_LABEL = { unknown: "Not known yet", interested: "Interested", maybe: "Maybe", not_interested: "Not interested", no_reply: "No reply" };
+const INTEREST_CHIP = { interested: "green", maybe: "gold", not_interested: "red", no_reply: "grey" };
+const DECK_STATES = ["none", "pending", "approved", "ready", "sent"];
+const DECK_LABEL = { none: "No deck yet", pending: "Deck waiting approval", approved: "Deck to build", ready: "Deck ready, not sent", sent: "Deck sent" };
 const KIND_LABEL = { event_brief: "Event brief", prospect_list: "Prospect list", fact_sheet: "Fact sheet", prospect_angle: "Angle", general_pitch: "General pitch", personalized_deck: "Deck", sponsorship_packages: "Packages" };
 const RANK = { viewer: 0, member: 1, head: 2, admin: 3 };
 // Skills offered as downloads for the Claude app (built into skills/*.zip).
@@ -225,37 +230,60 @@ async function viewInbox() {
   inbox = await call("inbox");
   inboxCount = inbox.length;
   if (!inbox.length) return html`<div class="card"><h2>Approvals</h2><p class="empty">Nothing waiting. Everything Claude saved has been reviewed.<br><a href="#events">Go to the events</a></p></div>`;
-  const count = (key) => inbox.filter((d) => d[key.split(":")[0]] === key.split(":").slice(1).join(":")).length;
   const kinds = [...new Set(inbox.map((d) => d.kind))];
   const events = [...new Set(inbox.map((d) => d.event_title))];
+  if (filters.draftEvent !== "all" && !events.includes(filters.draftEvent)) filters.draftEvent = "all";
+  if (filters.draftKind !== "all" && !kinds.includes(filters.draftKind)) filters.draftKind = "all";
+  const n = (k, v) => inbox.filter((d) => d[k] === v).length;
+  const opt = (value, label, current) => html`<option value="${value}" ${value === current ? new Safe("selected") : ""}>${label}</option>`;
   return html`
     <div class="card">
       <h2>Approvals <span class="h-count">${inbox.length} waiting</span></h2>
       <p class="small muted">Check the facts and open the sources before approving: nothing reaches the companies list or the pipeline until a Head approves it.</p>
       ${can("head") ? "" : html`<p class="notice">You can read drafts. Only a Head or the President can approve them.</p>`}
-      ${kinds.length > 1 || events.length > 1 ? html`<div class="filters" role="group" aria-label="Show drafts" data-filter-group="draft">
-        ${filterChip("draft", "all", "All", inbox.length)}
-        ${events.length > 1 ? events.map((e) => filterChip("draft", `event_title:${e}`, e, count(`event_title:${e}`))) : ""}
-        ${kinds.length > 1 ? kinds.map((k) => filterChip("draft", `kind:${k}`, KIND_LABEL[k] ?? k, count(`kind:${k}`))) : ""}
-      </div>` : ""}
+      <div class="toolbar-row">
+        <label class="select-label">Event
+          <select data-select="draftEvent">${opt("all", `All events (${inbox.length})`, filters.draftEvent)}${events.map((e) => opt(e, `${e} (${n("event_title", e)})`, filters.draftEvent))}</select></label>
+        <label class="select-label">Type
+          <select data-select="draftKind">${opt("all", "All types", filters.draftKind)}${kinds.map((k) => opt(k, `${KIND_LABEL[k] ?? k} (${n("kind", k)})`, filters.draftKind))}</select></label>
+      </div>
+      ${can("head") ? html`
+        <div class="bulk-bar">
+          <label class="inline"><input type="checkbox" id="pick-all"> Select all shown</label>
+          <button type="button" class="btn btn-primary" data-action="approve-picked" disabled>Approve selected</button>
+          <span id="bulk-msg" role="status"></span>
+        </div>` : ""}
       <div id="draft-list">${inbox.map(draftCard)}</div>
+      <p class="empty" id="draft-none" hidden>No drafts match.</p>
     </div>`;
 }
 
-// One filter button. Filters are kept while you stay in the portal.
-const filters = { draft: "all", pipe: "all" };
-function filterChip(group, value, label, n) {
-  return html`<button type="button" class="fchip" data-filter="${group}" data-value="${value}" aria-pressed="${filters[group] === value ? "true" : "false"}">${label} <span class="n">${n}</span></button>`;
-}
+// Filters are kept while you stay in the portal.
+const filters = { draftEvent: "all", draftKind: "all", pipe: "all", pipeQ: "" };
 
 function applyDraftFilter() {
-  const f = filters.draft;
-  const [key, ...rest] = f.split(":");
-  const want = rest.join(":");
+  let shown = 0;
   for (const card of app.querySelectorAll("#draft-list [data-draft]")) {
-    card.hidden = f !== "all" && card.dataset[key === "kind" ? "kind" : "event"] !== want;
+    card.hidden = (filters.draftEvent !== "all" && card.dataset.event !== filters.draftEvent)
+      || (filters.draftKind !== "all" && card.dataset.kind !== filters.draftKind);
+    if (card.hidden) { const box = card.querySelector("[data-pick]"); if (box) box.checked = false; } else shown++;
   }
-  for (const b of app.querySelectorAll('[data-filter="draft"]')) b.setAttribute("aria-pressed", String(b.dataset.value === f));
+  const none = document.getElementById("draft-none");
+  if (none) none.hidden = shown > 0;
+  updatePicked();
+}
+
+// The visible drafts that are ticked for approving together.
+const pickedCards = () => [...app.querySelectorAll("#draft-list [data-draft]:not([hidden])")].filter((c) => c.querySelector("[data-pick]")?.checked);
+function updatePicked() {
+  const btn = app.querySelector('[data-action="approve-picked"]');
+  if (!btn) return;
+  const n = pickedCards().length;
+  btn.disabled = n === 0;
+  btn.textContent = n ? `Approve ${n} selected` : "Approve selected";
+  const shown = [...app.querySelectorAll("#draft-list [data-draft]:not([hidden]) [data-pick]")];
+  const all = document.getElementById("pick-all");
+  if (all) { all.checked = shown.length > 0 && shown.every((b) => b.checked); all.indeterminate = n > 0 && !all.checked; }
 }
 
 function claims(title, list) {
@@ -408,6 +436,7 @@ function draftCard(d) {
   const title = d.kind === "event_brief" ? d.payload.title : d.company ? `${d.company} (${d.domain})` : d.event_title;
   return html`
     <article class="draft" data-draft="${d.id}" data-kind="${d.kind}" data-event="${d.event_title}">
+      ${can("head") ? html`<label class="pick"><input type="checkbox" data-pick aria-label="Select ${title}"> Select</label>` : ""}
       <span class="chip">${KIND_LABEL[d.kind]}</span> <span class="small muted">${d.event_title} · saved by ${d.created_by} on ${day(d.created_at)}</span>
       <h3>${title}</h3>
       ${draftBody(d)}
@@ -430,22 +459,58 @@ function draftCard(d) {
     </article>`;
 }
 
-async function approve(id, card) {
+// What to send to approve one draft: the edits and unticked companies on its card.
+function approveBody(id, card) {
   const d = inbox.find((x) => x.id === id);
-  const msg = card.querySelector("[data-msg]");
   const body = { id };
   const editor = card.querySelector("[data-edit]");
   if (editor && editor.value.trim() !== JSON.stringify(d.payload, null, 2)) {
-    try { body.payload = JSON.parse(editor.value); } catch { return flash(msg, false, "The edited data is not valid JSON. Check commas and quotes."); }
+    try { body.payload = JSON.parse(editor.value); } catch { throw new Error("The edited data is not valid JSON. Check commas and quotes."); }
   }
   if (d.kind === "prospect_list") {
     body.remove = [...card.querySelectorAll("[data-keep]")].filter((c) => !c.checked).map((c) => Number(c.dataset.keep));
     // Untick positions refer to the original list; an edited list may be reordered.
-    if (body.payload && body.remove.length) return flash(msg, false, "Either untick companies or edit the data, not both. To drop companies while editing, delete them in the data.");
+    if (body.payload && body.remove.length) throw new Error("Either untick companies or edit the data, not both. To drop companies while editing, delete them in the data.");
   }
+  return body;
+}
+
+async function approve(id, card) {
+  const msg = card.querySelector("[data-msg]");
+  let body;
+  try { body = approveBody(id, card); } catch (error) { return flash(msg, false, error.message); }
   const r = await call("approve", body);
   flash(msg, true, r.message);
   setTimeout(render, 900);
+}
+
+// Approves the ticked drafts one after another. A draft that fails stays on
+// the page with its reason; the approved ones disappear.
+async function approvePicked(btn) {
+  const cards = pickedCards();
+  const msg = document.getElementById("bulk-msg");
+  let ok = 0;
+  const failed = [];
+  for (const [i, card] of cards.entries()) {
+    set(msg, `Approving ${i + 1} of ${cards.length}…`);
+    try {
+      await call("approve", approveBody(card.dataset.draft, card));
+      ok++;
+      card.remove();
+    } catch (error) {
+      failed.push(card);
+      flash(card.querySelector("[data-msg]"), false, error.message);
+    }
+  }
+  inboxCount = app.querySelectorAll("#draft-list [data-draft]").length;
+  refreshTabs();
+  const head = app.querySelector(".card h2 .h-count");
+  if (head) head.textContent = `${inboxCount} waiting`;
+  if (!failed.length) { flash(msg, true, `Approved ${ok}.`); setTimeout(render, 900); return; }
+  flash(msg, false, `Approved ${ok}. ${failed.length} couldn't be approved: see the message on ${failed.length === 1 ? "it" : "each"} below.`);
+  failed[0].scrollIntoView({ behavior: "smooth", block: "start" });
+  btn.disabled = false;
+  updatePicked();
 }
 
 async function reject(id, card) {
@@ -482,6 +547,8 @@ function eventSteps(event, prospects) {
   const n = prospects.length;
   const sheets = prospects.filter((p) => p.has_fact_sheet).length;
   const files = prospects.filter((p) => p.deck_url).length;
+  const sent = prospects.filter((p) => p.deck_sent_on).length;
+  const keen = prospects.filter((p) => p.interest === "interested").length;
   const won = prospects.filter((p) => p.stage === "won").length;
   return [
     { key: "brief", label: "Brief", value: event.brief ? "Approved" : "Not yet", done: Boolean(event.brief), panel: Boolean(event.brief),
@@ -494,8 +561,10 @@ function eventSteps(event, prospects) {
       next: "Ask Claude for fact sheets on the companies without one (/fact-sheet)." },
     { key: "pitch", label: "General pitch", value: event.pitch ? "Approved" : "Not yet", done: Boolean(event.pitch), panel: Boolean(event.pitch),
       next: "Ask Claude for the general pitch (/general-pitch)." },
-    { key: "decks", label: "Decks", value: n ? `${files} of ${n}` : "—", done: n > 0 && files === n, filter: files ? "deckfile" : prospects.some((p) => p.deck) ? "deckapproved" : null,
+    { key: "decks", label: "Decks", value: n ? `${files} of ${n}` : "—", done: n > 0 && files === n, filter: prospects.some((p) => deckState(p) === "approved") ? "deck:approved" : files ? "deck:ready" : null,
       next: "Ask Claude for a personalized deck for each company (/personalized-deck)." },
+    { key: "sent", label: "Decks sent", value: n ? `${sent} of ${n}` : "—", done: n > 0 && sent === n, filter: sent ? "deck:sent" : null },
+    { key: "keen", label: "Interested", value: `${keen}`, done: keen > 0, filter: keen ? "interest:interested" : null },
     { key: "won", label: "Won", value: `${won}`, done: won > 0, filter: won ? "stage:won" : null },
   ];
 }
@@ -514,9 +583,6 @@ async function viewEvent(slug, openDomain) {
   const { event, prospects } = pipeline;
   const steps = eventSteps(event, prospects);
   const next = steps.find((s) => !s.done && s.next);
-  const mineCount = prospects.filter((p) => p.owner_email === me.email).length;
-  const by = (f) => prospects.filter(f).length;
-  const stagesUsed = STAGES.filter((s) => prospects.some((p) => p.stage === s));
   return html`
     <div class="card">
       <p class="section-head"><a href="#events">← All events</a></p>
@@ -547,19 +613,12 @@ async function viewEvent(slug, openDomain) {
     <div class="card">
       <h2 id="pipeline">Pipeline <span class="h-count">${prospects.length} companies</span></h2>
       ${prospects.length ? html`
-        <div class="toolbar">
+        <div class="toolbar-row">
           <input type="search" id="pipe-search" placeholder="Search company or sector" aria-label="Search companies">
-          <div class="filters" role="group" aria-label="Show companies">
-            ${filterChip("pipe", "all", "All", prospects.length)}
-            ${mineCount ? filterChip("pipe", "mine", "Mine", mineCount) : ""}
-            ${by((p) => !p.owner_email) ? filterChip("pipe", "noowner", "No owner", by((p) => !p.owner_email)) : ""}
-            ${stagesUsed.map((s) => filterChip("pipe", `stage:${s}`, STAGE_LABEL[s], by((p) => p.stage === s)))}
-            ${by((p) => p.deck_url) ? filterChip("pipe", "deckfile", "Has deck", by((p) => p.deck_url)) : ""}
-            ${by((p) => p.deck && !p.deck_url) ? filterChip("pipe", "deckapproved", "Deck to build", by((p) => p.deck && !p.deck_url)) : ""}
-            ${by((p) => !p.has_fact_sheet) ? filterChip("pipe", "nosheet", "No fact sheet", by((p) => !p.has_fact_sheet)) : ""}
-          </div>
+          <label class="select-label">Show
+            <select id="pipe-filter" aria-label="Show companies">${pipeOptions(prospects)}</select></label>
         </div>
-        <div class="p-head p-cols-head" aria-hidden="true"><span>Company</span><span>Fit</span><span>Stage</span><span>Owner</span><span>Deck</span></div>
+        <div class="p-head p-cols-head" aria-hidden="true"><span>Company</span><span>Stage</span><span>Interest</span><span>Deck</span><span>Owner</span></div>
         <div id="pipe-rows">${prospects.map(prospectRow)}</div>
         <p class="empty" id="pipe-none" hidden>No companies match. <button type="button" class="btn-link" data-action="pipe-reset">Show all</button></p>`
       : html`<p class="empty">No approved companies yet. Ask Claude for a prospect list (<code>/prospect-list</code>).</p>`}
@@ -570,39 +629,71 @@ async function viewEvent(slug, openDomain) {
     </div>`;
 }
 
-const deckState = (p) => p.deck_url ? "file" : p.deck ? "approved" : p.deck_pending ? "pending" : "none";
+const deckState = (p) => p.deck_sent_on ? "sent" : p.deck_url ? "ready" : p.deck ? "approved" : p.deck_pending ? "pending" : "none";
+
+// The "Show" list: groups of choices, each with how many companies match. Empty choices are left out.
+const PIPE_TESTS = {
+  all: () => true,
+  mine: (p) => p.owner_email === me.email,
+  noowner: (p) => !p.owner_email,
+  nosheet: (p) => !p.has_fact_sheet,
+  suggested: (p) => Boolean(p.proposed_stage),
+};
+function pipeTest(f) {
+  if (PIPE_TESTS[f]) return PIPE_TESTS[f];
+  const [k, v] = f.split(":");
+  if (k === "stage") return (p) => p.stage === v;
+  if (k === "interest") return (p) => (p.interest ?? "unknown") === v;
+  if (k === "deck") return (p) => deckState(p) === v;
+  return () => true;
+}
+function pipeOptions(prospects) {
+  const opt = (value, label) => {
+    const n = prospects.filter(pipeTest(value)).length;
+    return n || value === "all" || value === filters.pipe ? html`<option value="${value}" ${value === filters.pipe ? new Safe("selected") : ""}>${label} (${n})</option>` : "";
+  };
+  return html`
+    ${opt("all", "All companies")}
+    <optgroup label="People">${opt("mine", "Mine")}${opt("noowner", "No owner")}</optgroup>
+    <optgroup label="Stage">${STAGES.map((s) => opt(`stage:${s}`, STAGE_LABEL[s]))}${opt("suggested", "Claude suggests a new stage")}</optgroup>
+    <optgroup label="Interest">${INTERESTS.map((i) => opt(`interest:${i}`, INTEREST_LABEL[i]))}</optgroup>
+    <optgroup label="Deck">${DECK_STATES.map((d) => opt(`deck:${d}`, DECK_LABEL[d]))}</optgroup>
+    <optgroup label="Research">${opt("nosheet", "No fact sheet")}</optgroup>`;
+}
 
 function applyPipelineFilter() {
   filters.pipeQ = document.getElementById("pipe-search")?.value ?? "";
   const q = filters.pipeQ.trim().toLowerCase();
-  const f = filters.pipe;
+  const test = pipeTest(filters.pipe);
+  const byId = new Map((pipeline?.prospects ?? []).map((p) => [p.id, p]));
   let shown = 0;
   for (const row of app.querySelectorAll("#pipe-rows details.prospect")) {
-    const d = row.dataset;
-    const match = f === "all" ? true
-      : f === "mine" ? d.owner === me.email
-      : f === "noowner" ? !d.owner
-      : f === "deckfile" ? d.deck === "file"
-      : f === "deckapproved" ? d.deck === "approved"
-      : f === "nosheet" ? d.sheet === "no"
-      : f.startsWith("stage:") ? d.stage === f.slice(6) : true;
-    row.hidden = !(match && (!q || d.text.includes(q)));
+    const p = byId.get(row.dataset.prospect);
+    row.hidden = !(p && test(p) && (!q || row.dataset.text.includes(q)));
     if (!row.hidden) shown++;
   }
   const none = document.getElementById("pipe-none");
   if (none) none.hidden = shown > 0;
-  for (const b of app.querySelectorAll('[data-filter="pipe"]')) b.setAttribute("aria-pressed", String(b.dataset.value === f));
+  const select = document.getElementById("pipe-filter");
+  if (select && select.value !== filters.pipe) {
+    if (![...select.options].some((o) => o.value === filters.pipe)) select.insertAdjacentHTML("beforeend", `<option value="${esc(filters.pipe)}">${esc(filters.pipe)}</option>`);
+    select.value = filters.pipe;
+  }
 }
 
 const ownerName = (email) => email === me.email ? "You" : String(email).split("@")[0];
 
 function deckCell(p) {
   const s = deckState(p);
-  if (s === "file") return html`<a class="deck-link" href="${safeUrl(p.deck_url)}" target="_blank" rel="noopener noreferrer">Open deck ↗</a>`;
+  const open = p.deck_url ? html` <a class="deck-link" href="${safeUrl(p.deck_url)}" target="_blank" rel="noopener noreferrer" aria-label="Open the deck for ${p.company}">Open ↗</a>` : "";
+  if (s === "sent") return html`<span class="chip green">Sent ${shortDay(p.deck_sent_on)}</span>${open}`;
+  if (s === "ready") return html`<span class="chip">Ready</span>${open}`;
   if (s === "approved") return html`<span class="chip gold">To build</span>`;
-  if (s === "pending") return html`<span class="chip">Waiting approval</span>`;
+  if (s === "pending") return html`<span class="chip grey">Waiting approval</span>`;
   return html`<span class="muted">—</span>`;
 }
+const shortDay = (v) => { if (!v) return ""; const d = new Date(v); return isNaN(d) ? "" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }); };
+const interestChip = (i) => i && i !== "unknown" ? html`<span class="chip ${INTEREST_CHIP[i] ?? ""}">${INTEREST_LABEL[i]}</span>` : html`<span class="muted">—</span>`;
 
 function prospectRow(p) {
   const mine = p.owner_email === me.email;
@@ -612,11 +703,11 @@ function prospectRow(p) {
     <details class="prospect" data-prospect="${p.id}" data-domain="${p.domain}" data-stage="${p.stage}" data-owner="${p.owner_email ?? ""}"
       data-deck="${deckState(p)}" data-sheet="${p.has_fact_sheet ? "yes" : "no"}" data-text="${`${p.company} ${p.sector} ${p.domain}`.toLowerCase()}">
       <summary class="p-head">
-        <span class="p-company"><strong>${p.company}</strong><span class="small muted"> ${p.sector}</span>${p.package_fit ? html` <span class="chip">${p.package_fit}</span>` : ""}</span>
-        <span class="p-fit" title="How well they fit, out of 5">${p.fit_score ? `${p.fit_score}/5` : ""}</span>
-        <span><span class="chip ${p.stage === "won" ? "green" : p.stage === "lost" ? "red" : ""}">${STAGE_LABEL[p.stage]}</span>${p.proposed_stage ? html` <span class="chip gold" title="Claude suggests this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}</span>
-        <span class="small ${p.owner_email ? "" : "muted"} p-owner">${p.owner_email ? ownerName(p.owner_email) : "No owner"}</span>
+        <span class="p-company"><strong>${p.company}</strong><span class="small muted"> ${p.sector}${p.fit_score ? html` · <span title="How well they fit, out of 5">fit ${p.fit_score}/5</span>` : ""}</span>${p.package_fit ? html` <span class="chip">${p.package_fit}</span>` : ""}</span>
+        <span class="p-stage"><span class="chip ${p.stage === "won" ? "green" : p.stage === "lost" ? "red" : ""}">${STAGE_LABEL[p.stage]}</span>${p.proposed_stage ? html` <span class="chip gold" title="Claude suggests this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}</span>
+        <span class="p-interest">${interestChip(p.interest)}</span>
         <span class="p-deck">${deckCell(p)}</span>
+        <span class="small ${p.owner_email ? "" : "muted"} p-owner">${p.owner_email ? ownerName(p.owner_email) : "No owner"}</span>
       </summary>
       <div class="p-body">
         ${p.proposed_stage && stageEditable ? html`
@@ -638,7 +729,11 @@ function prospectRow(p) {
             <h4>Track</h4>
             ${can("member") ? html`
               <div class="grid-form one-col">
-                ${stageEditable ? html`<label>Stage <select data-field="stage">${STAGES.map((s) => html`<option value="${s}" ${s === p.stage ? new Safe("selected") : ""}>${STAGE_LABEL[s]}</option>`)}</select></label>` : html`<p class="small muted">Stage: ${STAGE_LABEL[p.stage]} (the owner or a Head changes it)</p>`}
+                ${stageEditable ? html`
+                  <label>Stage <select data-field="stage">${STAGES.map((s) => html`<option value="${s}" ${s === p.stage ? new Safe("selected") : ""}>${STAGE_LABEL[s]}</option>`)}</select></label>
+                  <label>Are they interested? <select data-field="interest">${INTERESTS.map((i) => html`<option value="${i}" ${i === (p.interest ?? "unknown") ? new Safe("selected") : ""}>${INTEREST_LABEL[i]}</option>`)}</select></label>
+                  <label>Deck sent on <span class="small muted">(fills in when the stage becomes Deck sent)</span><input type="date" data-field="deck_sent_on" value="${isoDay(p.deck_sent_on)}"></label>`
+                  : html`<p class="small muted">Stage: ${STAGE_LABEL[p.stage]} · ${INTEREST_LABEL[p.interest ?? "unknown"]} (the owner or a Head changes these)</p>`}
                 ${can("head") ? html`<label>Owner <input type="email" data-field="owner_email" value="${p.owner_email ?? ""}" placeholder="name@aucegypt.edu"></label>` : ""}
                 ${contacts ? html`
                   <label>Contact name <input type="text" data-field="contact_name" value="${p.contact_name}" maxlength="200"></label>
@@ -691,8 +786,9 @@ async function saveProspect(id, row, extra = null) {
     for (const el of row.querySelectorAll(".p-body [data-field]")) {
       const k = el.dataset.field;
       const v = el.value.trim();
-      const before = k === "last_contact" ? isoDay(p[k]) : (p[k] ?? "");
-      if (v !== before) body[k] = (k === "last_contact" || k === "owner_email") && !v ? null : v;
+      const isDate = k === "last_contact" || k === "deck_sent_on";
+      const before = isDate ? isoDay(p[k]) : k === "interest" ? (p[k] ?? "unknown") : (p[k] ?? "");
+      if (v !== before) body[k] = (isDate || k === "owner_email") && !v ? null : v;
     }
     if (Object.keys(body).length === 1) return flash(msg, true, "Nothing changed.");
   }
@@ -845,6 +941,7 @@ async function viewTeam() {
 const handlers = {
   approve: (el) => approve(el.dataset.id, el.closest("[data-draft]")),
   reject: (el) => reject(el.dataset.id, el.closest("[data-draft]")),
+  "approve-picked": (el) => approvePicked(el),
   "reject-open": (el) => {
     const box = el.closest("[data-draft]").querySelector("[data-reject-box]");
     box.hidden = !box.hidden;
@@ -955,12 +1052,15 @@ app.addEventListener("change", async (event) => {
   if (!el) return;
   try { await handlers["company-sponsored"](el); } catch (error) { alertBox(error.message); }
 });
-// Filter buttons (Approvals and Pipeline).
-app.addEventListener("click", (event) => {
-  const chip = event.target.closest("[data-filter]");
-  if (!chip) return;
-  filters[chip.dataset.filter] = chip.dataset.value;
-  if (chip.dataset.filter === "draft") applyDraftFilter(); else applyPipelineFilter();
+// Filter lists (Approvals and Pipeline) and the approve-together ticks.
+app.addEventListener("change", (event) => {
+  const t = event.target;
+  if (t.dataset.select) { filters[t.dataset.select] = t.value; applyDraftFilter(); }
+  else if (t.id === "pipe-filter") { filters.pipe = t.value; applyPipelineFilter(); }
+  else if (t.id === "pick-all") {
+    for (const box of app.querySelectorAll("#draft-list [data-draft]:not([hidden]) [data-pick]")) box.checked = t.checked;
+    updatePicked();
+  } else if (t.matches("[data-pick]")) updatePicked();
 });
 app.addEventListener("input", (event) => {
   if (event.target.id === "pipe-search") return applyPipelineFilter();

@@ -61,7 +61,7 @@ export async function getProspect(sql: Sql, slug: string, domain: string): Promi
   const [prospect] = await sql`
     select p.id, c.name as company, c.domain, c.sector, c.previously_sponsored, p.fit_score, p.why_fit,
            p.sponsor_type, p.package_fit, p.angle, p.stage, p.proposed_stage, p.owner_email, p.last_contact,
-           p.deck, p.deck_url is not null as deck_made
+           p.deck, p.deck_url is not null as deck_made, p.interest, p.deck_sent_on::text
     from sp_prospects p join sp_companies c on c.id = p.company_id
     where p.event_id = ${event.id} and c.domain = ${key}`;
   if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
