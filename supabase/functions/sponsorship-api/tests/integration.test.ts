@@ -890,6 +890,63 @@ Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opt
   assertEquals([latest.value.status, latest.value.reject_reason], ["rejected", "Raise the amount"]);
 }});
 
+Deno.test({ name: "Removing a company from an event, restoring it, adding one from the library", ...opts, fn: async () => {
+  await wipe();
+  const token = await tokenFor(member);
+  const saved = await tool(token, "save_event_brief", { brief });
+  const slug = saved.value.event_slug;
+  await approveDraft(sql, head, saved.value.draft_id, {}, 90);
+  const list = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [prospect("Banque Misr", "banquemisr.com"), prospect("CIB", "cibeg.com")] } });
+  await approveDraft(sql, head, list.value.draft_id, {}, 90);
+  const row = async (domain: string) => (await portal(head, "pipeline", { event_slug: slug })).body.prospects.find((x: { domain: string }) => x.domain === domain);
+  const cib = await row("cibeg.com");
+
+  // Only Heads remove.
+  assertEquals((await portal(member, "prospect_remove", { id: cib.id })).status, 403);
+  const off = await portal(head, "prospect_remove", { id: cib.id, reason: "Not a fit this year" });
+  assertEquals(off.status, 200, JSON.stringify(off.body));
+  assertEquals((await portal(head, "prospect_remove", { id: cib.id })).status, 400);
+
+  // Gone for Claude and the counts; the portal keeps it, marked, with the reason.
+  assertEquals((await tool(token, "get_event", { event_slug: slug })).value.prospects.map((p: { domain: string }) => p.domain), ["banquemisr.com"]);
+  const hidden = await tool(token, "get_prospect", { event_slug: slug, domain: "cibeg.com" });
+  assert(hidden.isError); assertStringIncludes(hidden.text, "removed");
+  assert((await tool(token, "save_update", { event_slug: slug, domain: "cibeg.com", update: { summary: "Called them" } })).isError);
+  assert((await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "cibeg.com" })).isError);
+  assertEquals((await portal(head, "events")).body.find((e: { slug: string }) => e.slug === slug).prospects, 1);
+  const marked = await row("cibeg.com");
+  assert(marked.removed_at); assertEquals([marked.removed_by, marked.removed_reason], [head.email, "Not a fit this year"]);
+
+  // A new prospect list doesn't bring it back, and Approvals says so.
+  const again = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [prospect("CIB", "cibeg.com"), prospect("Edita", "edita.com")] } });
+  const card = (await portal(head, "inbox")).body.find((d: { id: string }) => d.id === again.value.draft_id);
+  assertEquals(card.removed_domains, ["cibeg.com"]);
+  const approved = await approveDraft(sql, head, again.value.draft_id, {}, 90);
+  assertStringIncludes(approved.message, "Kept cibeg.com off the event");
+  assert((await row("cibeg.com")).removed_at);
+  assert(!(await row("edita.com")).removed_at);
+
+  // Restore: back for Claude with its history.
+  assertEquals((await portal(member, "prospect_restore", { id: cib.id })).status, 403);
+  assertEquals((await portal(head, "prospect_restore", { id: cib.id })).status, 200);
+  assert(!(await row("cibeg.com")).removed_at);
+  assert(!(await tool(token, "get_prospect", { event_slug: slug, domain: "cibeg.com" })).isError);
+
+  // Add a library company to another event; unknown and archived ones are refused.
+  const other = await tool(token, "save_event_brief", { brief: { ...brief, title: "Back to School 2027" } });
+  await approveDraft(sql, head, other.value.draft_id, {}, 90);
+  const slug2 = other.value.event_slug;
+  assertEquals((await portal(member, "prospect_add", { event_slug: slug2, domain: "cibeg.com" })).status, 403);
+  const unknown = await portal(head, "prospect_add", { event_slug: slug2, domain: "nobody.example" });
+  assertEquals(unknown.status, 400); assertStringIncludes(unknown.body.error, "library");
+  await portal(head, "company_update", { domain: "edita.com", archived: true });
+  assertEquals((await portal(head, "prospect_add", { event_slug: slug2, domain: "edita.com" })).status, 400);
+  const add = await portal(head, "prospect_add", { event_slug: slug2, domain: "cibeg.com", why_fit: "Banks back school supplies" });
+  assertEquals(add.status, 200); assertStringIncludes(add.body.message, "Added CIB");
+  const ev2 = (await tool(token, "get_event", { event_slug: slug2 })).value;
+  assertEquals(ev2.prospects.map((p: { domain: string; why_fit: string }) => [p.domain, p.why_fit]), [["cibeg.com", "Banks back school supplies"]]);
+}});
+
 Deno.test("buildMirror only has whitelisted columns", () => {
   const tabs = buildMirror([], [{ event_title: "E", company: "C", domain: "c.com", contact_email: "x@y.com", notes: "secret" }], []);
   assert(!JSON.stringify(tabs).includes("x@y.com") && !JSON.stringify(tabs).includes("secret"));

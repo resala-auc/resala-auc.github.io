@@ -394,7 +394,7 @@ function draftDetails(d) {
         <tbody>${p.prospects.map((x, i) => html`
           <tr>
             <td><input type="checkbox" checked data-keep="${i}" aria-label="Keep ${x.name}"></td>
-            <td><strong>${x.name}</strong><br><span class="small muted">${x.domain} · ${x.sector}</span>${x.previously_sponsored ? html`<br><span class="chip gold">Sponsored us before</span>` : ""}${x.package_fit ? html`<br><span class="chip">Fits: ${x.package_fit}</span>` : ""}${d.archived_domains?.includes(x.domain) ? html`<br><span class="chip red">Archived: will be skipped</span>` : ""}</td>
+            <td><strong>${x.name}</strong><br><span class="small muted">${x.domain} · ${x.sector}</span>${x.previously_sponsored ? html`<br><span class="chip gold">Sponsored us before</span>` : ""}${x.package_fit ? html`<br><span class="chip">Fits: ${x.package_fit}</span>` : ""}${d.archived_domains?.includes(x.domain) ? html`<br><span class="chip red">Archived: will be skipped</span>` : ""}${d.removed_domains?.includes(x.domain) ? html`<br><span class="chip red">Removed from this event: stays off</span>` : ""}</td>
             <td>${x.fit_score}/5</td>
             <td>${x.sponsor_type}</td>
             <td>${x.why_fit}</td>
@@ -612,7 +612,10 @@ async function viewEvent(slug, openDomain) {
   pipeline = await call("pipeline", { event_slug: slug });
   if (openDomain) openAfterRender = openDomain;
   const { event, prospects } = pipeline;
-  const steps = eventSteps(event, prospects);
+  const active = prospects.filter((p) => !p.removed_at);
+  const steps = eventSteps(event, active);
+  const library = can("head") ? await call("library", { include_archived: false }) : [];
+  const onEvent = new Set(active.map((p) => p.domain));
   const next = steps.find((s) => !s.done && s.next);
   return html`
     <div class="card">
@@ -642,7 +645,7 @@ async function viewEvent(slug, openDomain) {
         </details>` : ""}
     </div>
     <div class="card">
-      <h2 id="pipeline">Pipeline <span class="h-count">${prospects.length} companies</span></h2>
+      <h2 id="pipeline">Pipeline <span class="h-count">${active.length} companies</span></h2>
       ${prospects.length ? html`
         <div class="toolbar-row">
           <input type="search" id="pipe-search" placeholder="Search company or sector" aria-label="Search companies">
@@ -653,6 +656,16 @@ async function viewEvent(slug, openDomain) {
         <div id="pipe-rows">${prospects.map(prospectRow)}</div>
         <p class="empty" id="pipe-none" hidden>No companies match. <button type="button" class="btn-link" data-action="pipe-reset">Show all</button></p>`
       : html`<p class="empty">No approved companies yet. Ask Claude for a prospect list (<code>/prospect-list</code>).</p>`}
+      ${can("head") ? html`
+        <details class="small settings add-company"><summary>Add a company from the library</summary>
+          <div class="grid-form" data-add-company="${event.slug}">
+            <label>Company <input type="text" list="library-list" data-field="domain" placeholder="Type a name or domain" autocomplete="off"></label>
+            <datalist id="library-list">${library.filter((c) => !onEvent.has(c.domain)).map((c) => html`<option value="${c.domain}">${c.name}</option>`)}</datalist>
+            <label>Why they fit <span class="muted">(optional)</span><input type="text" data-field="why_fit" maxlength="800"></label>
+            <div style="align-self:end"><button type="button" class="btn btn-ghost" data-action="add-company">Add to this event</button> <span data-msg></span></div>
+          </div>
+          <p class="small muted">Companies not in the library come in through a prospect list (<code>/prospect-list</code>).</p>
+        </details>` : ""}
     </div>
     <div class="card">
       <h2>Draft history</h2>
@@ -671,6 +684,11 @@ const PIPE_TESTS = {
   suggested: (p) => Boolean(p.proposed_stage),
 };
 function pipeTest(f) {
+  if (f === "removed") return (p) => Boolean(p.removed_at);
+  const test = pipeTestActive(f);
+  return (p) => !p.removed_at && test(p);
+}
+function pipeTestActive(f) {
   if (PIPE_TESTS[f]) return PIPE_TESTS[f];
   const [k, v] = f.split(":");
   if (k === "stage") return (p) => p.stage === v;
@@ -689,7 +707,8 @@ function pipeOptions(prospects) {
     <optgroup label="Stage">${STAGES.map((s) => opt(`stage:${s}`, STAGE_LABEL[s]))}${opt("suggested", "Claude suggests a new stage")}</optgroup>
     <optgroup label="Interest">${INTERESTS.map((i) => opt(`interest:${i}`, INTEREST_LABEL[i]))}</optgroup>
     <optgroup label="Deck">${DECK_STATES.map((d) => opt(`deck:${d}`, DECK_LABEL[d]))}</optgroup>
-    <optgroup label="Research">${opt("nosheet", "No fact sheet")}</optgroup>`;
+    <optgroup label="Research">${opt("nosheet", "No fact sheet")}</optgroup>
+    ${opt("removed", "Removed from this event")}`;
 }
 
 function applyPipelineFilter() {
@@ -734,14 +753,20 @@ function prospectRow(p) {
     <details class="prospect" data-prospect="${p.id}" data-domain="${p.domain}" data-stage="${p.stage}" data-owner="${p.owner_email ?? ""}"
       data-deck="${deckState(p)}" data-sheet="${p.has_fact_sheet ? "yes" : "no"}" data-text="${`${p.company} ${p.sector} ${p.domain}`.toLowerCase()}">
       <summary class="p-head">
-        <span class="p-company"><strong>${p.company}</strong><span class="small muted"> ${p.sector}${p.fit_score ? html` · <span title="How well they fit, out of 5">fit ${p.fit_score}/5</span>` : ""}</span>${p.package_fit ? html` <span class="chip">${p.package_fit}</span>` : ""}</span>
+        <span class="p-company">${p.removed_at ? html`<span class="chip red">Removed</span> ` : ""}<strong>${p.company}</strong><span class="small muted"> ${p.sector}${p.fit_score ? html` · <span title="How well they fit, out of 5">fit ${p.fit_score}/5</span>` : ""}</span>${p.package_fit ? html` <span class="chip">${p.package_fit}</span>` : ""}</span>
         <span class="p-stage"><span class="chip ${p.stage === "won" ? "green" : p.stage === "lost" ? "red" : ""}">${STAGE_LABEL[p.stage]}</span>${p.proposed_stage ? html` <span class="chip gold" title="Claude suggests this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}</span>
         <span class="p-interest">${interestChip(p.interest)}</span>
         <span class="p-deck">${deckCell(p)}</span>
         <span class="small ${p.owner_email ? "" : "muted"} p-owner">${p.owner_email ? ownerName(p.owner_email) : "No owner"}</span>
       </summary>
       <div class="p-body">
-        ${p.proposed_stage && stageEditable ? html`
+        ${p.removed_at ? html`
+          <div class="notice row-actions">
+            <span>Removed from this event by ${ownerName(p.removed_by ?? "")} on ${day(p.removed_at)}${p.removed_reason ? html`: ${p.removed_reason}` : ""}. Claude doesn't see it, and new prospect lists keep it off.</span>
+            ${can("head") ? html`<button type="button" class="btn btn-navy" data-action="restore-prospect" data-id="${p.id}">Put it back on the event</button>` : ""}
+            <span data-msg></span>
+          </div>` : ""}
+        ${p.proposed_stage && stageEditable && !p.removed_at ? html`
           <div class="suggest row-actions">
             <span>Claude suggests moving this to <strong>${STAGE_LABEL[p.proposed_stage]}</strong>, from a logged update.</span>
             <button type="button" class="btn btn-primary" data-action="accept-stage" data-id="${p.id}">Move to ${STAGE_LABEL[p.proposed_stage]}</button>
@@ -778,8 +803,20 @@ function prospectRow(p) {
               <div class="row-actions">
                 <button type="button" class="btn btn-navy" data-action="save-prospect" data-id="${p.id}">Save changes</button>
                 ${!p.owner_email && !can("head") ? html`<button type="button" class="btn btn-ghost" data-action="claim" data-id="${p.id}">I'll own this one</button>` : ""}
+                ${can("head") && !p.removed_at ? html`<button type="button" class="btn btn-ghost danger" data-action="remove-ask" aria-expanded="false">Remove from this event…</button>` : ""}
                 <span data-msg data-save-msg></span>
-              </div>` : html`<p class="small muted">Owner: ${p.owner_email ?? "none"}</p>`}
+              </div>
+              ${can("head") && !p.removed_at ? html`
+                <div class="remove-box" hidden>
+                  <label>Why remove ${p.company}? <span class="muted">(optional, the team sees it)</span>
+                    <input type="text" data-remove-reason maxlength="500" placeholder="e.g. Not a fit this year, they asked us not to contact them"></label>
+                  <p class="small muted">It leaves the pipeline and Claude stops seeing it. Its updates and deck are kept; you can put it back any time.</p>
+                  <div class="row-actions">
+                    <button type="button" class="btn btn-danger" data-action="remove-prospect" data-id="${p.id}">Remove ${p.company}</button>
+                    <button type="button" class="btn btn-ghost" data-action="remove-ask">Cancel</button>
+                    <span data-msg></span>
+                  </div>
+                </div>` : ""}` : html`<p class="small muted">Owner: ${p.owner_email ?? "none"}</p>`}
           </section>
         </div>
         <h4>Updates <span class="small muted">(log one by telling Claude what happened: <code>/log-update</code>)</span></h4>
@@ -861,7 +898,7 @@ async function viewCompany(domain) {
       <p class="section-head"><a href="#library">← All companies</a></p>
       <h2>${company.name}</h2>
       <p class="muted">${company.domain} · ${company.sector}${company.previously_sponsored ? " · sponsored us before" : ""}</p>
-      ${events.length ? html`<div class="in-events"><strong>In events</strong>${events.map((e) => html`<a class="fchip" href="#event/${encodeURIComponent(e.slug)}/${encodeURIComponent(company.domain)}">${e.title} · ${STAGE_LABEL[e.stage]}</a>`)}</div>` : ""}
+      ${events.length ? html`<div class="in-events"><strong>In events</strong>${events.map((e) => html`<a class="fchip" href="#event/${encodeURIComponent(e.slug)}/${encodeURIComponent(company.domain)}">${e.title} · ${e.removed_at ? "removed" : STAGE_LABEL[e.stage]}</a>`)}</div>` : ""}
       <h3>Fact sheet</h3>
       ${s ? html`
         <p class="small muted">Verified by ${s.verified_by} on ${day(s.verified_at)} · ${new Date(s.stale_after) < new Date() ? html`<span class="chip red">stale</span>` : html`current until ${day(s.stale_after)}`}</p>
@@ -1017,6 +1054,32 @@ const handlers = {
     setTimeout(() => { el.textContent = "Copy"; }, 1500);
   },
   "save-prospect": (el) => saveProspect(el.dataset.id, el.closest("[data-prospect]")),
+  "remove-ask": (el) => {
+    const box = el.closest("[data-prospect]").querySelector(".remove-box");
+    box.hidden = !box.hidden;
+    el.closest("[data-prospect]").querySelector('[data-action="remove-ask"][aria-expanded]')?.setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden) box.querySelector("[data-remove-reason]").focus();
+  },
+  "remove-prospect": async (el) => {
+    const row = el.closest("[data-prospect]");
+    await call("prospect_remove", { id: el.dataset.id, reason: row.querySelector("[data-remove-reason]").value.trim() });
+    row.remove();
+    setTimeout(render, 300);
+  },
+  "restore-prospect": async (el) => {
+    const r = await call("prospect_restore", { id: el.dataset.id });
+    flash(el.parentElement.querySelector("[data-msg]"), true, r.message);
+    setTimeout(render, 700);
+  },
+  "add-company": async (el) => {
+    const box = el.closest("[data-add-company]");
+    const domain = box.querySelector('[data-field="domain"]').value.trim();
+    const msg = box.querySelector("[data-msg]");
+    if (!domain) return flash(msg, false, "Pick a company from the list.");
+    const r = await call("prospect_add", { event_slug: box.dataset.addCompany, domain, why_fit: box.querySelector('[data-field="why_fit"]').value.trim() });
+    flash(msg, true, r.message);
+    setTimeout(render, 900);
+  },
   "accept-stage": (el) => saveProspect(el.dataset.id, el.closest("[data-prospect]"), { accept_proposed: true }),
   "dismiss-stage": (el) => saveProspect(el.dataset.id, el.closest("[data-prospect]"), { dismiss_proposed: true }),
   claim: (el) => saveProspect(el.dataset.id, el.closest("[data-prospect]"), { owner_email: me.email }),

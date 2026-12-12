@@ -42,8 +42,8 @@ export function buildMirror(events: Row[], prospects: Row[], companies: Row[], n
 export async function loadMirror(sql: Sql): Promise<Tabs> {
   const events = await sql`
     select e.title, e.slug, e.event_date, e.status,
-           (select count(*)::int from sp_prospects p where p.event_id = e.id) as prospects,
-           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.stage = 'won') as won
+           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.removed_at is null) as prospects,
+           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.removed_at is null and p.stage = 'won') as won
     from sp_events e where not e.archived order by e.created_at desc`;
   const prospects = await sql`
     select e.title as event_title, c.name as company, c.domain, c.sector, p.fit_score, p.sponsor_type, p.stage,
@@ -53,6 +53,7 @@ export async function loadMirror(sql: Sql): Promise<Tabs> {
     join sp_companies c on c.id = p.company_id
     left join lateral (select next_step, next_step_date from sp_updates x
                        where x.prospect_id = p.id order by happened_on desc, created_at desc limit 1) u on true
+    where p.removed_at is null
     order by e.created_at desc, p.fit_score desc nulls last, c.name`;
   const companies = await sql`
     select c.name, c.domain, c.sector, c.previously_sponsored, f.verified_at, (f.stale_after < now()) as stale

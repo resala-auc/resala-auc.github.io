@@ -99,6 +99,7 @@ export async function approveDraft(
       payload = { ...payload, prospects: kept };
       const seen = new Set<string>();
       const skipped: string[] = [];
+      const keptOff: string[] = [];
       for (const p of kept) {
         const domain = normalizeDomain(p.domain);
         if (seen.has(domain)) continue; // same company twice: keep the first
@@ -106,17 +107,20 @@ export async function approveDraft(
         const company = await approveCompany(tx, { ...p, domain });
         if (company.archived) { skipped.push(domain); continue; }
         const companyId = company.id;
-        await tx`
+        const [row] = await tx`
           insert into sp_prospects (event_id, company_id, fit_score, why_fit, sponsor_type, package_fit)
           values (${draft.event_id}, ${companyId}, ${p.fit_score}, ${p.why_fit}, ${p.sponsor_type}, ${p.package_fit ?? ""})
           on conflict (event_id, company_id) do update set
             fit_score = excluded.fit_score, why_fit = excluded.why_fit, sponsor_type = excluded.sponsor_type,
             package_fit = case when excluded.package_fit = '' then sp_prospects.package_fit else excluded.package_fit end,
-            updated_at = now()`;
+            updated_at = now()
+          returning removed_at is not null as off`;
+        if (row.off) keptOff.push(domain);
       }
-      const added = seen.size - skipped.length;
+      const added = seen.size - skipped.length - keptOff.length;
       message = `Approved ${added} prospects${removed ? ` (${removed} removed)` : ""}.` +
-        (skipped.length ? ` Skipped ${skipped.join(", ")}: archived in the library (restore there first to add).` : "");
+        (skipped.length ? ` Skipped ${skipped.join(", ")}: archived in the library (restore there first to add).` : "") +
+        (keptOff.length ? ` Kept ${keptOff.join(", ")} off the event: a Head removed ${keptOff.length === 1 ? "it" : "them"} (restore on the event page).` : "");
     } else if (kind === "event_brief") {
       await tx`update sp_events set brief = ${tx.json(payload)}, title = ${payload.title} where id = ${draft.event_id}`;
       message = "Approved the event brief.";
@@ -155,8 +159,8 @@ export async function approveDraft(
       const [prospect] = await tx`
         select p.id, c.domain, c.name, c.archived, e.title from sp_prospects p
         join sp_companies c on c.id = p.company_id join sp_events e on e.id = p.event_id
-        where p.event_id = ${draft.event_id} and p.company_id = ${draft.company_id}`;
-      if (!prospect) throw new InputError("This company is no longer a prospect for the event. Reject the deck.");
+        where p.event_id = ${draft.event_id} and p.company_id = ${draft.company_id} and p.removed_at is null`;
+      if (!prospect) throw new InputError("This company is no longer a prospect for the event (a Head removed it). Reject the deck, or restore the company on the event page first.");
       if (prospect.archived) throw archivedError(prospect.domain);
       if (draft.file_url && edited) {
         throw new InputError("This deck's slides were built from Claude's version, so edits here wouldn't reach them. Reject it with a comment instead; Claude updates the slides (update-deck skill).");

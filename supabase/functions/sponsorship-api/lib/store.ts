@@ -11,9 +11,9 @@ import { InputError, normalizeDomain, slugify, stripContacts, stripContactsDeep 
 export async function listEvents(sql: Sql, includeArchived = false): Promise<Row[]> {
   return await sql`
     select e.slug, e.title, e.event_date, e.status, e.brief is not null as has_brief, e.archived,
-           (select count(*)::int from sp_prospects p where p.event_id = e.id) as prospects,
-           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.stage = 'won') as won,
-           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.deck_url is not null) as decks,
+           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.removed_at is null) as prospects,
+           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.removed_at is null and p.stage = 'won') as won,
+           (select count(*)::int from sp_prospects p where p.event_id = e.id and p.removed_at is null and p.deck_url is not null) as decks,
            (select count(*)::int from sp_drafts d where d.event_id = e.id and d.status = 'awaiting_approval') as awaiting_approval
     from sp_events e where ${includeArchived ? sql`true` : sql`not e.archived`}
     order by e.archived, e.created_at desc`;
@@ -41,7 +41,7 @@ export async function getEvent(sql: Sql, slug: string): Promise<Row> {
                        where f.company_id = c.id order by verified_at desc limit 1) fs on true
     left join lateral (select summary, next_step, next_step_date, happened_on from sp_updates x
                        where x.prospect_id = p.id order by happened_on desc, created_at desc limit 1) u on true
-    where p.event_id = ${event.id}
+    where p.event_id = ${event.id} and p.removed_at is null
     order by p.fit_score desc nulls last, c.name`;
   return {
     slug: event.slug, title: event.title, event_date: event.event_date, status: event.status,
@@ -63,8 +63,8 @@ export async function getProspect(sql: Sql, slug: string, domain: string): Promi
            p.sponsor_type, p.package_fit, p.angle, p.stage, p.proposed_stage, p.owner_email, p.last_contact,
            p.deck, p.deck_url is not null as deck_made, p.interest, p.deck_sent_on::text
     from sp_prospects p join sp_companies c on c.id = p.company_id
-    where p.event_id = ${event.id} and c.domain = ${key}`;
-  if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
+    where p.event_id = ${event.id} and c.domain = ${key} and p.removed_at is null`;
+  if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}" (or a Head removed it from the event). Use get_event to see the list.`);
   const updates = await sql`
     select summary, next_step, next_step_date::text, proposed_stage, details, happened_on::text, author_email
     from sp_updates where prospect_id = ${prospect.id}
@@ -316,8 +316,8 @@ export async function savePersonalizedDeck(sql: Sql, caller: Caller, slug: strin
     }
     const [prospect] = await tx`
       select p.company_id from sp_prospects p join sp_companies c on c.id = p.company_id
-      where p.event_id = ${event.id} and c.domain = ${key}`;
-    if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
+      where p.event_id = ${event.id} and c.domain = ${key} and p.removed_at is null`;
+    if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}" (or a Head removed it from the event). Use get_event to see the list.`);
     const id = await insertDraft(tx, caller, "personalized_deck", event.id, prospect.company_id, value);
     return { draft_id: id, status: "awaiting_approval", message: `Saved the deck content for ${key}. Now upload the slide file built from exactly this content: get_deck_upload_link with this draft_id. The Head reviews the slides in the portal's Approvals; once approved, the deck is ready to send.` };
   });
@@ -362,8 +362,8 @@ export async function saveUpdate(
     const event = await eventBySlug(tx, slug);
     const [prospect] = await tx`
       select p.id from sp_prospects p join sp_companies c on c.id = p.company_id
-      where p.event_id = ${event.id} and c.domain = ${key}`;
-    if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}". Use get_event to see the list.`);
+      where p.event_id = ${event.id} and c.domain = ${key} and p.removed_at is null`;
+    if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}" (or a Head removed it from the event). Use get_event to see the list.`);
     await tx`
       insert into sp_updates (prospect_id, author_email, summary, next_step, next_step_date, proposed_stage, happened_on, details)
       values (${prospect.id}, ${caller.email}, ${summary}, ${nextStep}, ${parsed.data.next_step_date ?? null},

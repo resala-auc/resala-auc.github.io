@@ -33,8 +33,8 @@ export async function createDeckUpload(
     select p.id, p.owner_email, p.deck_draft_id, p.company_id, d.created_by as deck_author
     from sp_prospects p join sp_companies c on c.id = p.company_id
     left join sp_drafts d on d.id = p.deck_draft_id
-    where p.event_id = ${event.id} and c.domain = ${key}`;
-  if (!p) throw new InputError(`${key} is not an approved prospect for "${event.slug}".`);
+    where p.event_id = ${event.id} and c.domain = ${key} and p.removed_at is null`;
+  if (!p) throw new InputError(`${key} is not an approved prospect for "${event.slug}" (or a Head removed it from the event).`);
   const [pending] = await sql`
     select id, created_by from sp_drafts
     where kind = 'personalized_deck' and event_id = ${event.id} and company_id = ${p.company_id}
@@ -102,9 +102,10 @@ export async function receiveDeckUpload(sql: Sql, token: string, bytes: Uint8Arr
   if (!u) throw gone;
   try {
     const [info] = await sql`
-      select c.name as company, e.title from sp_prospects p
+      select c.name as company, e.title, p.removed_at from sp_prospects p
       join sp_companies c on c.id = p.company_id join sp_events e on e.id = p.event_id
       where p.id = ${u.prospect_id}`;
+    if (info.removed_at) throw new InputError("A Head removed this company from the event, so its deck isn't needed. Ask a Head if it should be restored.");
     if (u.draft_status === "awaiting_approval") {
       // For review: the file is attached to the draft until a Head decides.
       const url = await upload(bytes, deckReviewName(info.company, info.title), u.format, info.title);

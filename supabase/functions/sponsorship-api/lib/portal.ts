@@ -60,7 +60,10 @@ export async function handle(
                 order by verified_at desc limit 1) as library_verified_at,
                (select coalesce(json_agg(a.domain), '[]'::json) from sp_companies a
                 where a.archived and (a.id = d.company_id or (d.kind = 'prospect_list' and a.domain in (
-                  select x->>'domain' from jsonb_array_elements(d.payload->'prospects') x)))) as archived_domains
+                  select x->>'domain' from jsonb_array_elements(d.payload->'prospects') x)))) as archived_domains,
+               (select coalesce(json_agg(r.domain), '[]'::json) from sp_prospects rp join sp_companies r on r.id = rp.company_id
+                where d.kind = 'prospect_list' and rp.event_id = d.event_id and rp.removed_at is not null and r.domain in (
+                  select x->>'domain' from jsonb_array_elements(d.payload->'prospects') x)) as removed_domains
         from sp_drafts d join sp_events e on e.id = d.event_id
         left join sp_companies c on c.id = d.company_id
         where d.status = 'awaiting_approval'
@@ -121,6 +124,7 @@ export async function handle(
         select p.id, c.name as company, c.domain, c.sector, p.fit_score, p.why_fit, p.sponsor_type, p.package_fit, p.angle,
                p.stage, p.proposed_stage, p.owner_email, p.last_contact, p.updated_at,
                p.deck, p.deck_url, p.deck_made_at, p.interest, p.deck_sent_on,
+               p.removed_at, p.removed_by, p.removed_reason,
                exists(select 1 from sp_fact_sheets s where s.company_id = c.id) as has_fact_sheet,
                (select s.sheet->'public_contacts' from sp_fact_sheets s where s.company_id = c.id
                  order by s.verified_at desc limit 1) as public_contacts,
@@ -137,6 +141,42 @@ export async function handle(
     }
     case "prospect_update":
       return await updateProspect(sql, caller, body);
+    case "prospect_remove": {
+      // Off this event only: kept with who, when and why, so it can be restored.
+      requireRole(caller, "head", "remove companies from an event");
+      const input = parse(z.object({ id: z.string().uuid(), reason: z.string().trim().max(500).default("") }), body);
+      const [row] = await sql`
+        update sp_prospects set removed_at = now(), removed_by = ${caller.email}, removed_reason = ${input.reason}, updated_at = now()
+        where id = ${input.id} and removed_at is null returning id`;
+      if (!row) throw new InputError("That company isn't on the event (already removed?).");
+      return { saved: true, message: "Removed from this event. Restore it any time from the pipeline's Show list (Removed)." };
+    }
+    case "prospect_restore": {
+      requireRole(caller, "head", "restore companies to an event");
+      const input = parse(z.object({ id: z.string().uuid() }), body);
+      const [row] = await sql`
+        update sp_prospects set removed_at = null, removed_by = null, removed_reason = '', updated_at = now()
+        where id = ${input.id} and removed_at is not null returning id`;
+      if (!row) throw new InputError("That company isn't removed.");
+      return { saved: true, message: "Back on the event, with its history." };
+    }
+    case "prospect_add": {
+      // A company already in the library, put on an event by a Head (no prospect list needed).
+      requireRole(caller, "head", "add companies to an event");
+      const input = parse(z.object({ event_slug: Slug, domain: z.string().trim().min(1).max(120), why_fit: z.string().trim().max(800).default("") }), body);
+      const event = await eventBySlug(sql, input.event_slug);
+      const domain = normalizeDomain(input.domain);
+      const [company] = await sql`select id, name, archived from sp_companies where domain = ${domain} and approved`;
+      if (!company) throw new InputError(`${domain} is not in the companies library. New companies come in through a prospect list (/prospect-list).`);
+      if (company.archived) throw new InputError(`${company.name} is archived in the library. Restore it there first.`);
+      const [row] = await sql`
+        insert into sp_prospects (event_id, company_id, why_fit) values (${event.id}, ${company.id}, ${input.why_fit})
+        on conflict (event_id, company_id) do update set
+          removed_at = null, removed_by = null, removed_reason = '', updated_at = now(),
+          why_fit = case when excluded.why_fit = '' then sp_prospects.why_fit else excluded.why_fit end
+        returning (xmax = 0) as inserted`;
+      return { saved: true, message: row.inserted ? `Added ${company.name} to ${event.title}.` : `${company.name} is on ${event.title} (restored if it was removed).` };
+    }
     case "tidy_decks": {
       requireRole(caller, "head", "tidy the decks folder");
       const decks = await sql`
@@ -172,7 +212,7 @@ export async function handle(
         select id, sheet, verified_by, verified_at, stale_after from sp_fact_sheets
         where company_id = ${company.id} order by verified_at desc limit 10`;
       const events = await sql`
-        select e.slug, e.title, p.stage, p.angle from sp_prospects p join sp_events e on e.id = p.event_id
+        select e.slug, e.title, p.stage, p.angle, p.removed_at from sp_prospects p join sp_events e on e.id = p.event_id
         where p.company_id = ${company.id} order by e.created_at desc`;
       return { company, sheets, events };
     }

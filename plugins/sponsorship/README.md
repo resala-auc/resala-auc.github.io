@@ -96,6 +96,10 @@ the President removes you, or after 90 days without use.
   private: Claude never sees them (the server strips them from updates).
 - "Unknowns" means the information wasn't found. Don't fill the gaps with guesses.
 - Nothing Claude saves reaches the library or pipeline until a Head approves it.
+- A Head can **remove a company from one event** (with a reason) from its row in the
+  pipeline: it leaves the pipeline and the counts, Claude stops seeing it, and later
+  prospect lists keep it off. Its history is kept; "Removed from this event" in the
+  Show list puts it back. Heads can also add a library company to an event by hand.
 
 ## Roles
 
