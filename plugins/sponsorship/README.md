@@ -100,6 +100,18 @@ the President removes you, or after 90 days without use.
   pipeline: it leaves the pipeline and the counts, Claude stops seeing it, and later
   prospect lists keep it off. Its history is kept; "Removed from this event" in the
   Show list puts it back. Heads can also add a library company to an event by hand.
+- On Approvals, a Head can also **Remove from this event** on a company's fact sheet,
+  angle or deck: no comment needed, it closes the draft and takes the company off the
+  event (put it back the same way). Rejecting a draft so Claude redoes it still needs a
+  comment saying what to fix.
+- **Admins can edit any approved data** in the portal: the event brief, packages,
+  general pitch, a company's fact sheet (including "How to reach them"), its angle and
+  its deck text (✎ Edit links). The same rules as Claude's drafts apply, so private
+  contacts are still refused. Saving makes a new approved version straight away;
+  "Earlier versions" in the editor restores any older one. A deck that already has
+  slides is changed through Claude instead (`/update-deck`), so the slides match.
+- **Admins can add a company by hand** (Companies → + Add a company), optionally
+  straight onto an event, and rename a company or change its sector.
 
 ## Roles
 
@@ -108,7 +120,7 @@ the President removes you, or after 90 days without use.
 | viewer | Read the portal (no private contacts or notes) and use Claude read-only |
 | member | Run every skill, edit contacts and notes, own prospects |
 | head | Everything a member can, plus approve or reject drafts and manage events |
-| admin | The President: everything, plus adding people and setting roles |
+| admin | Everything: edit approved data, add companies, add people and set roles. The President gives admin to whoever needs it on the Team page |
 
 ## Updating
 
@@ -166,9 +178,18 @@ one-time link (10 minutes, one approved deck, only the owner, the deck's author 
 Head), and PUTs the file there. The server checks it's a PowerPoint (15 MB max),
 puts it in the event's folder inside the deck folder (made the first time) as the
 service account (converted to Google Slides, or kept as .pptx), and saves the link on
-the prospect. One file per company and event: once the new file is in, older files
-with the same name go to Drive's trash (30 days). "Tidy the decks folder" (Companies
-page, Heads) moves existing decks into their event folders and trashes duplicates. The link's secret is stored
+the prospect. **One file per company and event:** the server remembers each deck's
+Drive file (`sp_prospects.deck_file_id`) and writes every new version into it, so
+the link, sharing and Drive's version history never change, even after the company
+or event is renamed (the file is renamed and moved to match). Slides waiting for
+review are a separate "(for review)" file, so a sponsor's link never shows unapproved
+slides; approving copies them into the deck file and trashes the review copy (so does
+sending them back). If Drive refuses something (for example the service account isn't
+**Content manager** on the Shared Drive), the reply to Claude and the portal says so
+and what to fix, instead of leaving duplicates silently. If the deck's file is gone
+or can't take the new content, the new version becomes the file and the reply says
+the link changed. "Tidy the decks folder" (Companies page, Heads) moves existing
+decks into their event folders and trashes duplicates. The link's secret is stored
 hashed and works once; a newer approved deck makes old links fail. In the Claude
 app, code execution must be allowed to reach `upnmxdgqdkvgzfwqaicb.supabase.co`
 (Settings → Capabilities); otherwise Claude hands over the file to drag into Drive.

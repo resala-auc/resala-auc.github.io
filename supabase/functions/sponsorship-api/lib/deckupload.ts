@@ -8,7 +8,8 @@
 import type { Caller } from "./auth.ts";
 import { atLeast, AuthError, b64urlFromBytes, hashToken, requireRole } from "./auth.ts";
 import type { Row, Sql } from "./db.ts";
-import { type DeckFormat, deckFileName, deckReviewName, uploadDeckFile } from "./slides.ts";
+import type { ApprovedDeckFile } from "./approvals.ts";
+import { type DeckDrive, deckFolder, type DeckFormat, deckReviewName, driveFileId, googleDeckDrive, warningText } from "./slides.ts";
 import { eventBySlug } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
 
@@ -17,7 +18,7 @@ export const MAX_DECK_BYTES = 15 * 1024 * 1024;
 const MAX_OPEN_LINKS = 10;
 const PREFIX = "rdu_";
 
-export type Uploader = (bytes: Uint8Array, name: string, format: DeckFormat, eventTitle: string) => Promise<string>;
+export type { DeckDrive, DeckFormat };
 
 /**
  * A one-time link for uploading a deck file: by default for the deck waiting
@@ -85,7 +86,7 @@ export function looksLikePptx(bytes: Uint8Array): boolean {
 }
 
 /** Receives the file sent to an upload link. Returns the deck's link. */
-export async function receiveDeckUpload(sql: Sql, token: string, bytes: Uint8Array, upload: Uploader = uploadDeckFile): Promise<Row> {
+export async function receiveDeckUpload(sql: Sql, token: string, bytes: Uint8Array, drive: DeckDrive = googleDeckDrive): Promise<Row> {
   const gone = new InputError("This upload link was already used or has expired. Ask for a new one with get_deck_upload_link.");
   if (!token.startsWith(PREFIX) || token.length > 100) throw gone;
   const hash = await hashToken(token);
@@ -102,18 +103,25 @@ export async function receiveDeckUpload(sql: Sql, token: string, bytes: Uint8Arr
   if (!u) throw gone;
   try {
     const [info] = await sql`
-      select c.name as company, e.title, p.removed_at from sp_prospects p
+      select c.name as company, e.title, p.removed_at, p.deck_url, p.deck_file_id from sp_prospects p
       join sp_companies c on c.id = p.company_id join sp_events e on e.id = p.event_id
       where p.id = ${u.prospect_id}`;
     if (info.removed_at) throw new InputError("A Head removed this company from the event, so its deck isn't needed. Ask a Head if it should be restored.");
     if (u.draft_status === "awaiting_approval") {
       // For review: the file is attached to the draft until a Head decides.
-      const url = await upload(bytes, deckReviewName(info.company, info.title), u.format, info.title);
+      const placed = await drive.review(bytes, deckReviewName(info.company, info.title), u.format, info.title);
       const [done] = await sql`
-        update sp_drafts set file_url = ${url}, file_at = now()
+        update sp_drafts set file_url = ${placed.url}, file_at = now()
         where id = ${u.deck_draft_id} and status = 'awaiting_approval' returning id`;
-      if (!done) throw new InputError("A Head decided on this deck while the file was uploading. Check get_latest_draft: if it was sent back, fix it with the update-deck skill.");
-      return { deck_url: url, message: "Uploaded the slides for review. They wait in the portal's Approvals for a Head; once approved, the deck is ready to send." };
+      if (!done) {
+        await drive.trash([placed.id]);
+        throw new InputError("A Head decided on this deck while the file was uploading. Check get_latest_draft: if it was sent back, fix it with the update-deck skill.");
+      }
+      return {
+        deck_url: placed.url,
+        message: "Uploaded the slides for review. They wait in the portal's Approvals for a Head; once approved, they go into the company's deck file (same link as before, if it has one)." + warningText(placed.warnings),
+        ...(placed.warnings.length ? { drive_problems: [...new Set(placed.warnings)] } : {}),
+      };
     }
     if (u.draft_status === "rejected") {
       throw new InputError("A Head sent this deck back. Read reject_reason with get_latest_draft, fix it (update-deck skill), save it again and upload the new file.");
@@ -121,12 +129,21 @@ export async function receiveDeckUpload(sql: Sql, token: string, bytes: Uint8Arr
     if (u.current_draft_id !== u.deck_draft_id) {
       throw new InputError("A newer version of this deck was saved or approved after the link was made. Build the file from the newest version, then ask for a new link.");
     }
-    const url = await upload(bytes, deckFileName(info.company, info.title), u.format, info.title);
+    const placed = await drive.save({
+      company: info.company, title: info.title, format: u.format, bytes,
+      keepId: info.deck_file_id ?? (driveFileId(info.deck_url) || null),
+    });
     const [done] = await sql`
-      update sp_prospects set deck_url = ${url}, deck_made_at = now(), deck_started_at = null
+      update sp_prospects set deck_url = ${placed.url}, deck_file_id = ${placed.id}, deck_made_at = now(), deck_started_at = null
       where id = ${u.prospect_id} and deck_draft_id = ${u.deck_draft_id} returning id`;
     if (!done) throw new InputError("A newer version of this deck was approved while the file was uploading. The file is in Drive, but build it again from the new version.");
-    return { deck_url: url, message: "Uploaded to the event's folder in the team's Drive, replacing any older copy (moved to Drive's trash). The link is on the prospect in the portal." };
+    return {
+      deck_url: placed.url,
+      message: (placed.updated
+        ? "Wrote the new version into the company's deck file in the team's Drive: same link as before (Drive keeps the old version in the file's history)."
+        : "Saved as the company's deck file in the event's folder of the team's Drive. The link is on the prospect in the portal.") + warningText(placed.warnings),
+      ...(placed.warnings.length ? { drive_problems: [...new Set(placed.warnings)] } : {}),
+    };
   } catch (error) {
     // Let them retry with the same link while it is still valid, unless the deck moved on.
     if (!(error instanceof InputError && /newer version|sent this deck back|decided on this deck/.test(error.message))) {
@@ -139,4 +156,38 @@ export async function receiveDeckUpload(sql: Sql, token: string, bytes: Uint8Arr
 /** Old links are kept a day for the record, then removed. */
 export async function pruneDeckUploads(sql: Sql): Promise<void> {
   await sql`delete from sp_deck_uploads where expires_at < now() - interval '1 day'`;
+}
+
+/**
+ * After a Head approves a deck's slides: they go into the company's deck file
+ * (same link) or, if it has none, become it. Returns a sentence for the
+ * approval message. Never undoes the approval: if Drive fails, the reviewed
+ * slides' link stays the deck's link.
+ */
+export async function finishApprovedDeck(sql: Sql, f: ApprovedDeckFile, drive: DeckDrive = googleDeckDrive): Promise<string> {
+  if (!deckFolder() && drive === googleDeckDrive) return "";
+  try {
+    const placed = await drive.save({
+      company: f.company, title: f.title, keepId: f.keep_id, fromId: driveFileId(f.review_url), format: "slides",
+    });
+    await sql`
+      update sp_prospects set deck_url = ${placed.url}, deck_file_id = ${placed.id}
+      where id = ${f.prospect_id} and deck_draft_id = ${f.draft_id}`;
+    return (placed.updated ? " The new slides went into the company's deck file, so its link didn't change." : "") + warningText(placed.warnings);
+  } catch (error) {
+    console.error("Couldn't finish the approved deck in Drive:", error);
+    const why = error instanceof InputError ? error.message : "Google didn't respond as expected";
+    return ` Drive problem: the slides couldn't be moved into the company's deck file (${why}). The link works for now; a Head can run Tidy the decks folder.`;
+  }
+}
+
+/** The review copy of a deck draft that won't become the deck (sent back, or the company was removed). Returns a sentence or "". */
+export async function trashReviewCopy(sql: Sql, draftId: string, drive: DeckDrive = googleDeckDrive): Promise<string> {
+  const [d] = await sql`select file_url from sp_drafts where id = ${draftId} and kind = 'personalized_deck'`;
+  const id = driveFileId(d?.file_url);
+  if (!id) return "";
+  try { return warningText(await drive.trash([id])); } catch (error) {
+    console.error("Couldn't trash the review copy:", error);
+    return "";
+  }
 }

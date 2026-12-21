@@ -480,6 +480,7 @@ function draftCard(d) {
           <div class="row-actions">
             <button type="button" class="btn btn-primary" data-action="approve" data-id="${d.id}">Approve</button>
             <button type="button" class="btn btn-ghost" data-action="reject-open" aria-expanded="false">Reject…</button>
+            ${d.domain && ["fact_sheet", "prospect_angle", "personalized_deck"].includes(d.kind) ? html`<button type="button" class="btn btn-ghost danger" data-action="remove-from-event" data-id="${d.id}" data-company="${d.company}" title="No comment needed. Put it back any time from the pipeline.">Remove from this event</button>` : ""}
             <span data-msg></span>
           </div>
           <div class="row-actions" data-reject-box hidden>
@@ -506,13 +507,28 @@ function approveBody(id, card) {
   return body;
 }
 
+// A Drive problem in a reply (e.g. the server's account lacks a role in the
+// Shared Drive) stays on screen until it's dismissed, instead of flashing by.
+const driveProblem = (message) => /Drive problem/.test(message ?? "");
+function showDriveProblem(message) {
+  const box = document.getElementById("drive-problem") ?? document.createElement("div");
+  box.id = "drive-problem"; box.className = "notice error"; box.setAttribute("role", "alert");
+  set(box, html`<strong>Google Drive:</strong> ${message.replace(/^.*?Drive problem:\s*/, "")}
+    <button type="button" class="btn-link" data-action="dismiss-drive-problem">OK</button>`);
+  app.prepend(box);
+}
+function afterChange(msg, message, delay = 900) {
+  flash(msg, true, message);
+  if (driveProblem(message)) { render().then(() => showDriveProblem(message)); return; }
+  setTimeout(render, delay);
+}
+
 async function approve(id, card) {
   const msg = card.querySelector("[data-msg]");
   let body;
   try { body = approveBody(id, card); } catch (error) { return flash(msg, false, error.message); }
   const r = await call("approve", body);
-  flash(msg, true, r.message);
-  setTimeout(render, 900);
+  afterChange(msg, r.message);
 }
 
 // Approves the ticked drafts one after another. A draft that fails stays on
@@ -522,10 +538,12 @@ async function approvePicked(btn) {
   const msg = document.getElementById("bulk-msg");
   let ok = 0;
   const failed = [];
+  const problems = [];
   for (const [i, card] of cards.entries()) {
     set(msg, `Approving ${i + 1} of ${cards.length}…`);
     try {
-      await call("approve", approveBody(card.dataset.draft, card));
+      const r = await call("approve", approveBody(card.dataset.draft, card));
+      if (driveProblem(r.message)) problems.push(r.message);
       ok++;
       card.remove();
     } catch (error) {
@@ -537,7 +555,13 @@ async function approvePicked(btn) {
   refreshTabs();
   const head = app.querySelector(".card h2 .h-count");
   if (head) head.textContent = `${inboxCount} waiting`;
-  if (!failed.length) { flash(msg, true, `Approved ${ok}.`); setTimeout(render, 900); return; }
+  if (!failed.length) {
+    flash(msg, true, `Approved ${ok}.`);
+    if (problems.length) render().then(() => showDriveProblem(problems.join(" ")));
+    else setTimeout(render, 900);
+    return;
+  }
+  if (problems.length) showDriveProblem(problems.join(" "));
   flash(msg, false, `Approved ${ok}. ${failed.length} couldn't be approved: see the message on ${failed.length === 1 ? "it" : "each"} below.`);
   failed[0].scrollIntoView({ behavior: "smooth", block: "start" });
   btn.disabled = false;
@@ -548,9 +572,8 @@ async function reject(id, card) {
   const reason = card.querySelector("[data-reason]").value.trim();
   const msg = card.querySelector("[data-msg]");
   if (!reason) return flash(msg, false, "Write why, so it can be fixed.");
-  await call("reject", { id, reason });
-  flash(msg, true, "Rejected.");
-  setTimeout(render, 700);
+  const r = await call("reject", { id, reason });
+  afterChange(msg, r.message ?? "Rejected.", 700);
 }
 
 /* ---------- Events and pipeline ---------- */
@@ -632,6 +655,8 @@ async function viewEvent(slug, openDomain) {
         </li>`)}
       </ol>
       ${next ? html`<p class="next-step"><strong>Next:</strong> ${next.next}</p>` : ""}
+      ${can("admin") ? html`<p class="edit-bar small"><span class="muted">Edit:</span>
+        ${[["event_brief", "Brief"], ["sponsorship_packages", "Packages"], ["general_pitch", "General pitch"]].map(([kind, label]) => editButton({ kind, event_slug: event.slug }, `${label}: ${event.title}`, label))}</p>` : ""}
       ${steps.filter((s) => s.panel).map((s) => html`<div class="step-panel" data-panel="${s.key}" hidden>
         <h3>${s.key === "brief" ? "Approved brief" : s.key === "packages" ? "Approved packages" : "Approved general pitch"}</h3>${stepPanel(s.key, event)}</div>`)}
       ${can("head") ? html`
@@ -661,10 +686,10 @@ async function viewEvent(slug, openDomain) {
           <div class="grid-form" data-add-company="${event.slug}">
             <label>Company <input type="text" list="library-list" data-field="domain" placeholder="Type a name or domain" autocomplete="off"></label>
             <datalist id="library-list">${library.filter((c) => !onEvent.has(c.domain)).map((c) => html`<option value="${c.domain}">${c.name}</option>`)}</datalist>
-            <label>Why they fit <span class="muted">(optional)</span><input type="text" data-field="why_fit" maxlength="800"></label>
+            <label><span>Why they fit <span class="muted">(optional)</span></span><input type="text" data-field="why_fit" maxlength="800"></label>
             <div style="align-self:end"><button type="button" class="btn btn-ghost" data-action="add-company">Add to this event</button> <span data-msg></span></div>
           </div>
-          <p class="small muted">Companies not in the library come in through a prospect list (<code>/prospect-list</code>).</p>
+          <p class="small muted">Not in the library? ${can("admin") ? html`Add it on the <a href="#library">Companies</a> page` : "An admin can add it on the Companies page"}, or ask Claude for a prospect list (<code>/prospect-list</code>).</p>
         </details>` : ""}
     </div>
     <div class="card">
@@ -778,6 +803,7 @@ function prospectRow(p) {
             <h4>About</h4>
             <p><strong>Why they fit</strong>: ${p.why_fit || "—"}</p>
             <p><strong>Angle</strong>: ${p.angle || "—"}</p>
+            ${can("admin") && !p.removed_at ? html`<p class="edit-bar small">${editButton({ kind: "prospect_angle", event_slug: pipeline.event.slug, domain: p.domain }, `Angle: ${p.company}`, "Edit angle")}${editButton({ kind: "fact_sheet", event_slug: pipeline.event.slug, domain: p.domain }, `Fact sheet: ${p.company}`, p.has_fact_sheet ? "Edit fact sheet" : "Write a fact sheet")}</p>` : ""}
             ${reach(p.public_contacts)}
             <p class="small">${p.has_fact_sheet ? html`<a href="#company/${encodeURIComponent(p.domain)}">Read the fact sheet</a>` : html`<span class="muted">No fact sheet yet. Ask Claude for one (<code>/fact-sheet</code>).</span>`}</p>
             ${deckSection(p, stageEditable)}
@@ -842,6 +868,7 @@ function deckSection(p, canMake) {
         <div class="ask-box"><span data-ask>${ask}</span><button type="button" class="btn btn-navy" data-action="copy-ask">Copy</button></div>`}
       ${p.deck_pending ? html`<p class="small">A newer version is waiting for a Head. <a href="#inbox">Open Approvals</a></p>` : ""}
       <details class="small"><summary>What the deck says</summary>${deckBody(p.deck)}</details>
+      ${can("admin") && !p.removed_at ? html`<p class="edit-bar small">${editButton({ kind: "personalized_deck", event_slug: pipeline.event.slug, domain: p.domain }, `Deck: ${p.company}`, p.deck_url ? "Change the deck" : "Edit deck text")}</p>` : ""}
       ${canMake ? html`<div class="row-actions">
         <button type="button" class="btn-link" data-action="deck-build" data-id="${p.id}" ${p.deck_url ? new Safe('data-again="true"') : ""}>${p.deck_url ? "Replace with a plain Google Slides version" : "Or make a quick plain Google Slides version"}</button>
         <span data-msg></span></div>` : ""}
@@ -870,7 +897,20 @@ async function saveProspect(id, row, extra = null) {
 /* ---------- Library ---------- */
 async function viewLibrary() {
   const rows = await call("library", { include_archived: false });
+  const events = can("admin") ? (await call("events")).filter((e) => !e.archived) : [];
   return html`
+    ${can("admin") ? html`<div class="card">
+      <details class="add-new"><summary><strong>+ Add a company</strong> <span class="small muted">found without Claude</span></summary>
+        <div class="grid-form" id="new-company">
+          <label>Name <input type="text" data-field="name" maxlength="120" placeholder="e.g. Edita Food Industries"></label>
+          <label>Website <input type="text" data-field="domain" maxlength="120" placeholder="e.g. edita.com.eg"></label>
+          <label><span>Sector <span class="muted">(optional)</span></span><input type="text" data-field="sector" maxlength="80" placeholder="e.g. Food"></label>
+          <label><span>Also add to event <span class="muted">(optional)</span></span><select data-field="event_slug"><option value="">No, just the library</option>${events.map((e) => html`<option value="${e.slug}">${e.title}</option>`)}</select></label>
+          <label class="span-2"><span>Why they fit <span class="muted">(optional, shown in the pipeline)</span></span><input type="text" data-field="why_fit" maxlength="800"></label>
+          <div class="row-actions span-2"><button type="button" class="btn btn-navy" data-action="new-company">Add company</button><span data-msg></span></div>
+        </div>
+        <p class="small muted">It's added as approved. Then ask Claude for its fact sheet (<code>/fact-sheet</code>), or write one with Edit fact sheet on the event's pipeline.</p>
+      </details></div>` : ""}
     <div class="card">
       <h2>Companies <span class="h-count">${rows.length}</span></h2>
       <p class="small muted">Every company a Head approved, shared across events. A fact sheet goes stale after 90 days; Claude researches it again next time.</p>
@@ -885,8 +925,8 @@ async function viewLibrary() {
     </div>
     ${can("head") ? html`<div class="card"><h2>Google Sheet copy</h2><p>A read-only copy of the pipelines and companies (no contacts or notes) updates every night. Update it now if someone needs it fresh.</p>
       <button type="button" class="btn btn-ghost" data-action="export">Update the Sheet now</button> <span id="export-msg"></span></div>
-    <div class="card"><h2>Decks in Drive</h2><p>Each event has its own folder in the team's Shared Drive, with one deck per company. A new version replaces the old one, which goes to Drive's trash for 30 days.</p>
-      <p class="small muted">Tidy puts every company's current deck in its event's folder and moves older copies and re-uploads to the trash.</p>
+    <div class="card"><h2>Decks in Drive</h2><p>Each event has its own folder in the team's Shared Drive, with one deck file per company. A new version is written into that same file, so its link never changes (Drive keeps older versions in the file's history).</p>
+      <p class="small muted">Tidy puts every company's current deck in its event's folder and moves stray copies (for example from before this change) to the trash.</p>
       <div class="row-actions"><button type="button" class="btn btn-ghost" data-action="tidy-decks">Tidy the decks folder</button><span data-msg></span></div></div>` : ""}`;
 }
 
@@ -899,7 +939,18 @@ async function viewCompany(domain) {
       <h2>${company.name}</h2>
       <p class="muted">${company.domain} · ${company.sector}${company.previously_sponsored ? " · sponsored us before" : ""}</p>
       ${events.length ? html`<div class="in-events"><strong>In events</strong>${events.map((e) => html`<a class="fchip" href="#event/${encodeURIComponent(e.slug)}/${encodeURIComponent(company.domain)}">${e.title} · ${e.removed_at ? "removed" : STAGE_LABEL[e.stage]}</a>`)}</div>` : ""}
+      ${can("admin") ? html`<details class="small settings"><summary>Edit name and sector</summary>
+        <div class="grid-form" data-company-edit="${company.domain}">
+          <label>Name <input type="text" data-field="name" value="${company.name}" maxlength="120"></label>
+          <label>Sector <input type="text" data-field="sector" value="${company.sector}" maxlength="80"></label>
+          <div class="row-actions" style="align-self:end"><button type="button" class="btn btn-ghost" data-action="company-rename">Save</button><span data-msg></span></div>
+        </div></details>` : ""}
       <h3>Fact sheet</h3>
+      ${can("admin") ? (() => {
+        const ev = events.find((e) => !e.removed_at);
+        return ev ? html`<p class="edit-bar small">${editButton({ kind: "fact_sheet", event_slug: ev.slug, domain: company.domain }, `Fact sheet: ${company.name}`, s ? "Edit fact sheet" : "Write a fact sheet")} <span class="muted">(with its angle for ${ev.title})</span></p>`
+          : html`<p class="small muted">Put it on an event to ${s ? "edit" : "write"} its fact sheet.</p>`;
+      })() : ""}
       ${s ? html`
         <p class="small muted">Verified by ${s.verified_by} on ${day(s.verified_at)} · ${new Date(s.stale_after) < new Date() ? html`<span class="chip red">stale</span>` : html`current until ${day(s.stale_after)}`}</p>
         ${claims("What they fund", s.sheet.what_they_fund)}
@@ -988,7 +1039,7 @@ async function viewTeam() {
   return html`
     <div class="card">
       <h2>Team</h2>
-      <p><strong>head</strong> approves drafts and manages the pipeline · <strong>member</strong> runs Claude and edits prospects · <strong>viewer</strong> reads only, no contact details · <strong>admin</strong> is the President.</p>
+      <p><strong>head</strong> approves drafts and manages the pipeline · <strong>member</strong> runs Claude and edits prospects · <strong>viewer</strong> reads only, no contact details · <strong>admin</strong> has full access: edits any approved data, adds companies, manages the team. Give admin to anyone who needs it.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Person</th><th>Role</th><th>Active</th><th>Claude connections</th><th></th></tr></thead>
         <tbody>${users.map((u) => html`<tr data-user="${u.email}">
@@ -1011,11 +1062,114 @@ async function viewTeam() {
     </div>`;
 }
 
+/* ---------- Admin edits: forms drawn from the server's rules (editor.js) ---------- */
+// Saving makes a new approved version at once (the same checks as Claude's
+// drafts, on the server); every version is kept and can be restored.
+let editSchemas = null;
+let editing = null; // { target, title, version, schema, history, locked }
+
+const editButton = (target, title, label) =>
+  html`<button type="button" class="btn-link edit-btn" data-action="edit-open" data-target="${JSON.stringify(target)}" data-title="${title}">✎ ${label}</button>`;
+
+async function openEditor(target, title) {
+  editSchemas ??= await call("edit_schemas");
+  const data = await call("edit_get", target);
+  editing = { target, title, version: data.version, schema: editSchemas[target.kind], history: data.history, locked: data.locked };
+  let dlg = document.getElementById("editor");
+  if (!dlg) {
+    dlg = document.createElement("dialog");
+    dlg.id = "editor"; dlg.className = "editor"; dlg.setAttribute("aria-labelledby", "editor-title");
+    dlg.addEventListener("close", () => { editing = null; });
+  }
+  app.appendChild(dlg); // inside #app, so the page's click handlers work in it
+  drawEditor(dlg, data.value, data.empty);
+  dlg.showModal();
+  dlg.querySelector("#edit-fields [data-path]")?.focus();
+}
+
+function drawEditor(dlg, value, empty = value === null) {
+  const e = editing;
+  const versions = e.history.slice(1); // the first is what's current
+  set(dlg, html`
+    <div class="editor-head">
+      <h2 id="editor-title">${e.title}</h2>
+      <button type="button" class="btn-link editor-x" data-action="edit-close" aria-label="Close">✕</button>
+    </div>
+    ${e.locked ? html`<p class="notice">${e.locked}</p>` : html`
+      <p class="small muted">Saves straight away as the approved version; Claude uses it from now on. The same checks as Claude's drafts apply (no private contact details). Earlier versions stay below.</p>
+      <div class="f-root" id="edit-fields">${empty ? html`<p class="notice small">Nothing approved yet: fill it in here, or ask Claude for it.</p>` : ""}${new Safe(SchemaForm.render(e.schema, value))}</div>`}
+    ${versions.length ? html`<details class="small versions"><summary>Earlier versions (${versions.length})</summary>
+      <ul>${versions.map((v) => html`<li>${day(v.reviewed_at)} · ${v.created_via === "portal-edit" ? html`edited by ${ownerName(v.created_by)}` : html`Claude's draft, approved by ${ownerName(v.reviewed_by ?? "")}${v.edited ? " (with changes)" : ""}`}
+        ${e.locked ? "" : html`<button type="button" class="btn-link" data-action="edit-restore" data-id="${v.id}">Restore this version</button>`}</li>`)}</ul></details>` : ""}
+    <div class="editor-foot row-actions">
+      ${e.locked ? "" : html`<button type="button" class="btn btn-primary" data-action="edit-save">Save</button>`}
+      <button type="button" class="btn btn-ghost" data-action="edit-close">${e.locked ? "Close" : "Cancel"}</button>
+      <span data-msg></span>
+    </div>`);
+}
+
+const editRoot = () => document.getElementById("edit-fields");
+
+// + Add, Remove and optional parts: read the form, change the value, draw the fields again.
+function redrawFields(action, path) {
+  const root = editRoot();
+  const value = SchemaForm.change(SchemaForm.read(root, editing.schema), editing.schema, action, path);
+  set(root, new Safe(SchemaForm.render(editing.schema, value)));
+  if (action === "add") {
+    const list = root.querySelector(`[data-list="${CSS.escape(JSON.stringify(path))}"]`);
+    list?.querySelector(":scope > .f-item:last-of-type [data-path]")?.focus();
+  }
+}
+
+async function saveEditor() {
+  const msg = document.querySelector("#editor .editor-foot [data-msg]");
+  let value;
+  try { value = SchemaForm.read(editRoot(), editing.schema); } catch (error) { return flash(msg, false, error.message); }
+  const r = await call("edit_save", { ...editing.target, value, version: editing.version });
+  flash(msg, true, r.message);
+  setTimeout(() => { document.getElementById("editor")?.close(); render(); }, 800);
+}
+
 /* ---------- Actions (one delegated listener) ---------- */
 const handlers = {
   approve: (el) => approve(el.dataset.id, el.closest("[data-draft]")),
   reject: (el) => reject(el.dataset.id, el.closest("[data-draft]")),
   "approve-picked": (el) => approvePicked(el),
+  "remove-from-event": async (el) => {
+    // Two clicks, so a slip doesn't drop a company (it can be put back from the pipeline).
+    if (el.dataset.sure !== "yes") {
+      el.dataset.sure = "yes";
+      el.textContent = `Click again to remove ${el.dataset.company}`;
+      setTimeout(() => { if (el.isConnected) { el.dataset.sure = ""; el.textContent = "Remove from this event"; } }, 4000);
+      return;
+    }
+    const r = await call("remove_from_event", { id: el.dataset.id });
+    afterChange(el.closest("[data-draft]").querySelector("[data-msg]"), r.message, 1200);
+  },
+  "dismiss-drive-problem": () => document.getElementById("drive-problem")?.remove(),
+  "edit-open": (el) => openEditor(JSON.parse(el.dataset.target), el.dataset.title),
+  "edit-close": () => document.getElementById("editor")?.close(),
+  "edit-save": () => saveEditor(),
+  "edit-restore": async (el) => {
+    const r = await call("edit_restore", { id: el.dataset.id });
+    flash(document.querySelector("#editor .editor-foot [data-msg]"), true, r.message);
+    setTimeout(() => { document.getElementById("editor")?.close(); render(); }, 800);
+  },
+  "new-company": async (el) => {
+    const box = el.closest("#new-company");
+    const f = (k) => box.querySelector(`[data-field="${k}"]`).value.trim();
+    if (!f("name") || !f("domain")) return flash(box.querySelector("[data-msg]"), false, "Name and website are needed.");
+    const r = await call("company_create", { name: f("name"), domain: f("domain"), sector: f("sector"), why_fit: f("why_fit"), ...(f("event_slug") ? { event_slug: f("event_slug") } : {}) });
+    flash(box.querySelector("[data-msg]"), true, r.message);
+    setTimeout(() => { location.hash = `#company/${encodeURIComponent(r.domain)}`; }, 1000);
+  },
+  "company-rename": async (el) => {
+    const box = el.closest("[data-company-edit]");
+    const f = (k) => box.querySelector(`[data-field="${k}"]`).value.trim();
+    await call("company_update", { domain: box.dataset.companyEdit, name: f("name"), sector: f("sector") });
+    flash(box.querySelector("[data-msg]"), true, "Saved.");
+    setTimeout(render, 700);
+  },
   "reject-open": (el) => {
     const box = el.closest("[data-draft]").querySelector("[data-reject-box]");
     box.hidden = !box.hidden;
@@ -1046,6 +1200,7 @@ const handlers = {
     set(msg, "Tidying… (can take a minute)");
     const r = await call("tidy_decks");
     flash(msg, true, r.message);
+    if (driveProblem(r.message)) showDriveProblem(r.message);
   },
   "copy-ask": async (el) => {
     const text = el.closest(".ask-box").querySelector("[data-ask]").textContent.trim();
@@ -1123,8 +1278,7 @@ const handlers = {
     const msg = el.closest(".row-actions").querySelector("[data-msg]");
     set(msg, "Making the deck… (up to a minute)");
     const r = await call("deck_build", { id: el.dataset.id, again: el.dataset.again === "true" });
-    flash(msg, true, r.message);
-    setTimeout(render, 1200);
+    afterChange(msg, r.message, 1200);
   },
   revoke: async (el) => { await call("token_revoke", { id: el.dataset.id }); render(); },
   "connect-allow": () => decideConnect(true),
@@ -1144,6 +1298,12 @@ const handlers = {
 };
 
 app.addEventListener("click", async (event) => {
+  const form = event.target.closest("[data-form-add], [data-form-remove]");
+  if (form && editing) {
+    try { redrawFields(form.dataset.formAdd ? "add" : "remove", JSON.parse(form.dataset.formAdd ?? form.dataset.formRemove)); }
+    catch (error) { flash(document.querySelector("#editor .editor-foot [data-msg]"), false, error.message); }
+    return;
+  }
   const el = event.target.closest("[data-action]");
   if (!el || !handlers[el.dataset.action] || el.tagName === "INPUT") return;
   el.disabled = true;
@@ -1161,6 +1321,11 @@ app.addEventListener("change", async (event) => {
 // Filter lists (Approvals and Pipeline) and the approve-together ticks.
 app.addEventListener("change", (event) => {
   const t = event.target;
+  if (t.matches("[data-toggle]") && editing) {
+    try { redrawFields(t.checked ? "toggle-on" : "toggle-off", JSON.parse(t.dataset.path)); }
+    catch (error) { flash(document.querySelector("#editor .editor-foot [data-msg]"), false, error.message); }
+    return;
+  }
   if (t.dataset.select) { filters[t.dataset.select] = t.value; applyDraftFilter(); }
   else if (t.id === "pipe-filter") { filters.pipe = t.value; applyPipelineFilter(); }
   else if (t.id === "pick-all") {

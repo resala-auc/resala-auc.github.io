@@ -285,3 +285,20 @@ export function checkDraft(kind: DraftKind, payload: unknown): { ok: true; value
   }
   return { ok: true, value: parsed.data };
 }
+
+/** Approved data an admin can edit in the portal (prospect lists change through the pipeline instead). */
+export const EDITABLE_KINDS = ["event_brief", "sponsorship_packages", "general_pitch", "fact_sheet", "prospect_angle", "personalized_deck"] as const;
+export type EditableKind = typeof EDITABLE_KINDS[number];
+
+let formSchemaCache: Record<string, unknown> | null = null;
+/**
+ * The same rules as JSON Schema, for the portal's edit forms. Built once: the
+ * `.describe()` texts become the hints under each field. Checks that JSON
+ * Schema can't express (source links, contact scan) still run in checkDraft.
+ */
+export function formSchemas(): Record<string, unknown> {
+  formSchemaCache ??= Object.fromEntries(EDITABLE_KINDS.map((kind) => [
+    kind, z.toJSONSchema(DRAFT_SCHEMAS[kind], { io: "input", unrepresentable: "any" }),
+  ]));
+  return formSchemaCache;
+}

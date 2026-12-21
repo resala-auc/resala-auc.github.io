@@ -7,7 +7,8 @@ import { approveDraft, rejectDraft } from "../lib/approvals.ts";
 import { type Caller, createSessionToken } from "../lib/auth.ts";
 import { connect } from "../lib/db.ts";
 import { handle, makeDeck } from "../lib/portal.ts";
-import { receiveDeckUpload } from "../lib/deckupload.ts";
+import { type DeckDrive, finishApprovedDeck, receiveDeckUpload, trashReviewCopy } from "../lib/deckupload.ts";
+import type { Placed } from "../lib/slides.ts";
 import { buildMirror, loadMirror } from "../lib/sheet.ts";
 
 const DB_URL = Deno.env.get("SPONSORSHIP_TEST_DB_URL") ?? "";
@@ -597,29 +598,36 @@ Deno.test({ name: "Phase 3: general pitch, discussion details, personalized deck
   assertEquals(row.deck_url, null);
 
   // Only the owner or a head; viewers and other members can't.
-  await assertRejects(() => makeDeck(sql, member, p.id, false, () => Promise.resolve("x")), Error, "owner or a Head");
+  const built = (id: string, updated = false): Placed => ({ id, url: `https://docs.google.com/presentation/d/${id}/edit`, updated, warnings: [] });
+  await assertRejects(() => makeDeck(sql, member, p.id, false, () => Promise.resolve(built("xxxxxxxxxxxx"))), Error, "owner or a Head");
   let builds = 0;
-  const fake = (d: Record<string, unknown>, e: Record<string, unknown>) => {
+  const keeps: (string | null)[] = [];
+  const fake = (d: Record<string, unknown>, e: Record<string, unknown>, keepId: string | null) => {
     builds++;
+    keeps.push(keepId);
     assertEquals(d.title, deck.title);
     assertEquals(e.title, "Ramadan Packs 2027");
-    return Promise.resolve(`https://docs.google.com/presentation/d/fake${builds}/edit`);
+    // The first build makes the file; later ones rewrite it in place (same id, same link).
+    return Promise.resolve(keepId ? built(keepId, true) : built("fake1aaaaaaa"));
   };
   const made = await makeDeck(sql, head, p.id, false, fake);
-  assertEquals(made.deck_url, "https://docs.google.com/presentation/d/fake1/edit");
+  assertEquals(made.deck_url, "https://docs.google.com/presentation/d/fake1aaaaaaa/edit");
   assertEquals((await makeDeck(sql, head, p.id, false, fake)).deck_url, made.deck_url); // already made: no second file
   assertEquals(builds, 1);
-  assertEquals((await makeDeck(sql, head, p.id, true, fake)).deck_url, "https://docs.google.com/presentation/d/fake2/edit");
+  const rebuilt = await makeDeck(sql, head, p.id, true, fake);
+  assertEquals(rebuilt.deck_url, made.deck_url); // made again: same file, same link
+  assertStringIncludes(rebuilt.message, "same link");
+  assertEquals(keeps, [null, "fake1aaaaaaa"]);
 
   // A failed build releases the lock and keeps the old link.
   await assertRejects(() => makeDeck(sql, head, p.id, true, () => Promise.reject(new Error("Google down"))), Error, "Google down");
   [row] = await sql`select deck_url, deck_started_at from sp_prospects where id = ${p.id}`;
   assertEquals(row.deck_started_at, null);
-  assertEquals(row.deck_url, "https://docs.google.com/presentation/d/fake2/edit");
+  assertEquals(row.deck_url, "https://docs.google.com/presentation/d/fake1aaaaaaa/edit");
 
   // Two clicks at once: one builds, the other is told to wait.
   let release!: () => void;
-  const slow = () => new Promise<string>((resolve) => { release = () => resolve("https://docs.google.com/presentation/d/slow/edit"); });
+  const slow = () => new Promise<Placed>((resolve) => { release = () => resolve(built("fake1aaaaaaa", true)); });
   const first = makeDeck(sql, head, p.id, true, slow);
   await new Promise((r) => setTimeout(r, 100));
   await assertRejects(() => makeDeck(sql, head, p.id, true, fake), Error, "being made right now");
@@ -628,7 +636,7 @@ Deno.test({ name: "Phase 3: general pitch, discussion details, personalized deck
 
   // A newer deck approved mid-build: the old build's link is not stored.
   let finish!: () => void;
-  const racing = makeDeck(sql, head, p.id, true, () => new Promise<string>((resolve) => { finish = () => resolve("https://docs.google.com/presentation/d/old/edit"); }));
+  const racing = makeDeck(sql, head, p.id, true, () => new Promise<Placed>((resolve) => { finish = () => resolve(built("oldaaaaaaaaa")); }));
   await new Promise((r) => setTimeout(r, 100));
   const d2 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 2" } });
   await approveDraft(sql, head, d2.value.draft_id, {}, 90);
@@ -812,21 +820,32 @@ Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opt
   assertEquals(noFolder.status, 400);
   assertStringIncludes(noFolder.body.error, "SPONSORSHIP_DECK_FOLDER_ID");
   // Google failing: link released too.
-  await assertRejects(() => receiveDeckUpload(sql, secret, pptx, () => Promise.reject(new Error("Google 500"))), Error, "Google 500");
+  // A fake Drive: records what the server asked for.
+  const slidesLink = (id: string) => `https://docs.google.com/presentation/d/${id}/edit`;
+  const placed = (id: string, updated = false, warnings: string[] = []): Placed => ({ id, url: slidesLink(id), updated, warnings });
+  const noDrive: DeckDrive = {
+    review: () => Promise.reject(new Error("review not expected")),
+    save: () => Promise.reject(new Error("save not expected")),
+    trash: () => Promise.resolve([]),
+  };
+  await assertRejects(() => receiveDeckUpload(sql, secret, pptx, { ...noDrive, save: () => Promise.reject(new Error("Google 500")) }), Error, "Google 500");
 
   let uploads = 0;
-  const fake = (bytes: Uint8Array, name: string, format: string, eventTitle: string) => {
-    uploads++;
-    assertEquals(eventTitle, "Ramadan Packs 2027"); // the event's folder
-    assertEquals(bytes.length, pptx.length);
-    assertEquals(name, "Banque Misr × Resala AUC: Ramadan Packs 2027");
-    assertEquals(format, "slides");
-    return Promise.resolve("https://docs.google.com/presentation/d/up1/edit");
+  const fake: DeckDrive = {
+    ...noDrive,
+    save: (input) => {
+      uploads++;
+      assertEquals([input.company, input.title, input.format], ["Banque Misr", "Ramadan Packs 2027", "slides"]); // the event's folder
+      assertEquals(input.bytes?.length, pptx.length);
+      assertEquals(input.keepId, null); // no deck file yet
+      return Promise.resolve(placed("upload1aaaaaa"));
+    },
   };
   const done = await receiveDeckUpload(sql, secret, pptx, fake);
-  assertEquals(done.deck_url, "https://docs.google.com/presentation/d/up1/edit");
-  const [row] = await sql`select deck_url, deck_made_at from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
-  assertEquals(row.deck_url, done.deck_url);
+  assertEquals(done.deck_url, slidesLink("upload1aaaaaa"));
+  assertEquals(done.drive_problems, undefined);
+  const [row] = await sql`select deck_url, deck_file_id, deck_made_at from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
+  assertEquals([row.deck_url, row.deck_file_id], [done.deck_url, "upload1aaaaaa"]);
   assert(row.deck_made_at);
   // Single use.
   await assertRejects(() => receiveDeckUpload(sql, secret, pptx, fake), Error, "already used or has expired");
@@ -851,10 +870,13 @@ Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opt
   assert(pipe.status === 200, JSON.stringify(pipe.body));
 
   // Review as slides: the file is attached to the pending draft, and approving makes it the deck.
-  const reviewFake = (_b: Uint8Array, name: string) => {
-    uploads++;
-    assertEquals(name, "Banque Misr × Resala AUC: Ramadan Packs 2027 (for review)");
-    return Promise.resolve("https://docs.google.com/presentation/d/review3/edit");
+  const reviewFake: DeckDrive = {
+    ...noDrive,
+    review: (_b, name) => {
+      uploads++;
+      assertEquals(name, "Banque Misr × Resala AUC: Ramadan Packs 2027 (for review)");
+      return Promise.resolve(placed("review3aaaaaa"));
+    },
   };
   const d3 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 3" } });
   assertStringIncludes(d3.value.message, "get_deck_upload_link");
@@ -863,11 +885,11 @@ Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opt
   const reviewLink = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com", draft_id: d3.value.draft_id });
   assertEquals([reviewLink.value.for, reviewLink.value.draft_id], ["deck waiting for approval", d3.value.draft_id]);
   const reviewed = await receiveDeckUpload(sql, reviewLink.value.upload_url.split("/deck-upload/")[1], pptx, reviewFake);
-  assertEquals(reviewed.deck_url, "https://docs.google.com/presentation/d/review3/edit");
+  assertEquals(reviewed.deck_url, slidesLink("review3aaaaaa"));
   const [before] = await sql`select deck_url from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
   assertEquals(before.deck_url, null); // still version 2's slot until a Head approves
   const inboxDeck = (await portal(head, "inbox")).body.find((d: { id: string }) => d.id === d3.value.draft_id);
-  assertEquals(inboxDeck.file_url, "https://docs.google.com/presentation/d/review3/edit");
+  assertEquals(inboxDeck.file_url, slidesLink("review3aaaaaa"));
   // Editing the text of a deck with slides is refused: the slides wouldn't change.
   const edit = await portal(head, "approve", { id: d3.value.draft_id, payload: { ...deck, title: "Edited" } });
   assertEquals(edit.status, 400);
@@ -876,7 +898,8 @@ Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opt
   assertEquals(ok.status, 200, JSON.stringify(ok.body));
   assertStringIncludes(ok.body.message, "ready to send");
   const [after] = await sql`select deck_url, deck->>'title' as title from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
-  assertEquals([after.deck_url, after.title], ["https://docs.google.com/presentation/d/review3/edit", "Version 3"]);
+  // No deck folder set up here: the reviewed slides' link is the deck's link.
+  assertEquals([after.deck_url, after.title], [slidesLink("review3aaaaaa"), "Version 3"]);
 
   // Sent back: a file for the rejected version is refused, and its link stays dead.
   const d4 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 4" } });
@@ -888,6 +911,52 @@ Deno.test({ name: "Deck files: one-time upload links for approved decks", ...opt
   await assertRejects(() => receiveDeckUpload(sql, secret4, pptx, reviewFake), Error, "already used");
   const latest = await tool(token, "get_latest_draft", { kind: "personalized_deck", event_slug: slug, domain: "banquemisr.com" });
   assertEquals([latest.value.status, latest.value.reject_reason], ["rejected", "Raise the amount"]);
+
+  // ONE deck file per company: approved slides go INTO the deck's existing file
+  // (remembered by its Drive id, even though version 2 was approved without slides).
+  const d5 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 5" } });
+  const link5 = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
+  const review5 = await receiveDeckUpload(sql, link5.value.upload_url.split("/deck-upload/")[1], pptx, {
+    ...noDrive, review: () => Promise.resolve(placed("review5aaaaaa", false, ["An older copy couldn't be moved to Drive's trash: give it Content manager."])),
+  });
+  assertStringIncludes(review5.message, "Drive problem"); // reported, not hidden
+  assertEquals(review5.drive_problems.length, 1);
+  const approved5 = await approveDraft(sql, head, d5.value.draft_id, {}, 90);
+  assertEquals([approved5.deck_file?.keep_id, approved5.deck_file?.review_url], ["upload1aaaaaa", slidesLink("review5aaaaaa")]);
+  const saves: unknown[] = [];
+  const intoSameFile: DeckDrive = { ...noDrive, save: (input) => { saves.push(input); return Promise.resolve(placed("upload1aaaaaa", true)); } };
+  const note = await finishApprovedDeck(sql, approved5.deck_file!, intoSameFile);
+  assertEquals(saves, [{ company: "Banque Misr", title: "Ramadan Packs 2027", keepId: "upload1aaaaaa", fromId: "review5aaaaaa", format: "slides" }]);
+  assertStringIncludes(note, "link didn't change");
+  const [same] = await sql`select deck_url, deck_file_id from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
+  assertEquals([same.deck_url, same.deck_file_id], [slidesLink("upload1aaaaaa"), "upload1aaaaaa"]);
+
+  // A direct upload of the approved deck also goes into the same file.
+  const link5b = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
+  const again5 = await receiveDeckUpload(sql, link5b.value.upload_url.split("/deck-upload/")[1], pptx, {
+    ...noDrive, save: (input) => { assertEquals(input.keepId, "upload1aaaaaa"); return Promise.resolve(placed("upload1aaaaaa", true)); },
+  });
+  assertStringIncludes(again5.message, "same link");
+
+  // Drive failing after the approval: the approval stands, and the problem is reported.
+  const d6 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 6" } });
+  const link6 = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
+  await receiveDeckUpload(sql, link6.value.upload_url.split("/deck-upload/")[1], pptx, { ...noDrive, review: () => Promise.resolve(placed("review6aaaaaa")) });
+  const approved6 = await approveDraft(sql, head, d6.value.draft_id, {}, 90);
+  const failed6 = await finishApprovedDeck(sql, approved6.deck_file!, { ...noDrive, save: () => Promise.reject(new Error("Google 500")) });
+  assertStringIncludes(failed6, "Drive problem");
+  const [kept] = await sql`select deck_url, deck_file_id from sp_prospects p join sp_companies c on c.id = p.company_id where c.domain = 'banquemisr.com'`;
+  assertEquals([kept.deck_url, kept.deck_file_id], [slidesLink("review6aaaaaa"), "upload1aaaaaa"]); // next version still goes into the deck's file
+
+  // Slides sent back: their review copy goes to Drive's trash, and a refusal is reported.
+  const d7 = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck: { ...deck, title: "Version 7" } });
+  const link7 = await tool(token, "get_deck_upload_link", { event_slug: slug, domain: "banquemisr.com" });
+  await receiveDeckUpload(sql, link7.value.upload_url.split("/deck-upload/")[1], pptx, { ...noDrive, review: () => Promise.resolve(placed("review7aaaaaa")) });
+  const trashed: string[][] = [];
+  assertEquals(await trashReviewCopy(sql, d7.value.draft_id, { ...noDrive, trash: (ids) => { trashed.push(ids); return Promise.resolve([]); } }), "");
+  assertEquals(trashed, [["review7aaaaaa"]]);
+  assertStringIncludes(await trashReviewCopy(sql, d7.value.draft_id, { ...noDrive, trash: () => Promise.resolve(["give it Content manager."]) }), "Content manager");
+  assertEquals(await trashReviewCopy(sql, d1.value.draft_id, { ...noDrive, trash: () => Promise.reject(new Error("not expected")) }), ""); // no slides attached
 }});
 
 Deno.test({ name: "Removing a company from an event, restoring it, adding one from the library", ...opts, fn: async () => {
@@ -945,6 +1014,169 @@ Deno.test({ name: "Removing a company from an event, restoring it, adding one fr
   assertEquals(add.status, 200); assertStringIncludes(add.body.message, "Added CIB");
   const ev2 = (await tool(token, "get_event", { event_slug: slug2 })).value;
   assertEquals(ev2.prospects.map((p: { domain: string; why_fit: string }) => [p.domain, p.why_fit]), [["cibeg.com", "Banks back school supplies"]]);
+}});
+
+Deno.test({ name: "Admin edits of approved data, restore, companies by hand, remove from Approvals", ...opts, fn: async () => {
+  await wipe();
+  const token = await tokenFor(member);
+  const pitch = {
+    headline: "8,000 Ramadan packs", summary: "We pack and deliver food.", the_need: "Families in need.",
+    what_sponsors_get: ["Logo on every pack"], call_to_action: "A 20-minute call",
+    proof_points: [{ text: "6,500 packs last year", source: "organizer" }],
+    outreach_email: { subject: "Ramadan with [Company]", body: "Dear [contact's name], ..." },
+  };
+  const deck = {
+    company: "Banque Misr", title: "Feeding families with Banque Misr", why_you: "You fund Ramadan giving.",
+    their_priorities: [{ priority: "Visible impact", how_we_meet_it: "Branded packs" }], concerns_answered: [],
+    package: { name: "Gold", amount_egp: 250000, in_kind: [], benefits: ["Logo on packs"] },
+    proof_points: [{ text: "6,500 packs last year", source: "event brief" }], next_step: "Meet on 10 Jan", source_urls: [SRC],
+  };
+  const saved = await tool(token, "save_event_brief", { brief });
+  const slug = saved.value.event_slug;
+  await approveDraft(sql, head, saved.value.draft_id, {}, 90);
+  const list = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [prospect("Banque Misr", "banquemisr.com"), prospect("CIB", "cibeg.com")] } });
+  await approveDraft(sql, head, list.value.draft_id, {}, 90);
+  const p = await tool(token, "save_general_pitch", { event_slug: slug, pitch });
+  await approveDraft(sql, head, p.value.draft_id, {}, 90);
+  const fs = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: sheet("banquemisr.com") });
+  await approveDraft(sql, head, fs.value.draft_id, {}, 90);
+
+  // Only admins edit; the rules come as JSON Schema for the forms.
+  const target = { kind: "general_pitch", event_slug: slug };
+  for (const who of [head, member]) {
+    assertEquals((await portal(who, "edit_get", target)).status, 403);
+    assertEquals((await portal(who, "edit_save", { ...target, value: pitch, version: "x" })).status, 403);
+    assertEquals((await portal(who, "edit_schemas")).status, 403);
+  }
+  const schemas = (await portal(admin, "edit_schemas")).body;
+  assertEquals(Object.keys(schemas).sort(), ["event_brief", "fact_sheet", "general_pitch", "personalized_deck", "prospect_angle", "sponsorship_packages"]);
+  assertStringIncludes(JSON.stringify(schemas.fact_sheet), "Never guess instead");
+
+  // Edit the pitch: Claude sees the new version; the version check stops a stale tab.
+  const opened = (await portal(admin, "edit_get", target)).body;
+  assertEquals(opened.value.headline, pitch.headline);
+  const edit = await portal(admin, "edit_save", { ...target, value: { ...pitch, headline: "9,000 Ramadan packs" }, version: opened.version });
+  assertEquals(edit.status, 200, JSON.stringify(edit.body));
+  assertEquals((await tool(token, "get_event", { event_slug: slug })).value.pitch.headline, "9,000 Ramadan packs");
+  const stale = await portal(admin, "edit_save", { ...target, value: { ...pitch, headline: "Stale tab" }, version: opened.version });
+  assertEquals(stale.status, 400); assertStringIncludes(stale.body.error, "Someone changed this");
+  // Same rules as Claude's drafts: shape and the contact scan.
+  const now = (await portal(admin, "edit_get", target)).body;
+  const bad = await portal(admin, "edit_save", { ...target, value: { ...pitch, headline: "" }, version: now.version });
+  assertEquals(bad.status, 400); assertStringIncludes(bad.body.error, "headline");
+  const phone = await portal(admin, "edit_save", { ...target, value: { ...pitch, call_to_action: "Call Sara on 0100 123 4567" }, version: now.version });
+  assertEquals(phone.status, 400); assertStringIncludes(phone.body.error, "contact details");
+  // Claude's pending draft is left alone by an edit.
+  const pending = await tool(token, "save_general_pitch", { event_slug: slug, pitch: { ...pitch, headline: "Claude's newer idea" } });
+  const after = (await portal(admin, "edit_get", target)).body;
+  assertEquals((await portal(admin, "edit_save", { ...target, value: { ...after.value, summary: "Edited summary" }, version: after.version })).status, 200);
+  assertEquals((await sql`select status from sp_drafts where id = ${pending.value.draft_id}`)[0].status, "awaiting_approval");
+
+  // History and restore: the first approved version comes back, as a new version.
+  const history = (await portal(admin, "edit_get", target)).body.history;
+  assertEquals(history.length, 3);
+  assertEquals(history[0].created_via, "portal-edit");
+  assertEquals((await portal(head, "edit_restore", { id: p.value.draft_id })).status, 403);
+  assertEquals((await portal(admin, "edit_restore", { id: p.value.draft_id })).status, 200);
+  assertEquals((await tool(token, "get_event", { event_slug: slug })).value.pitch.headline, pitch.headline);
+  assertEquals((await portal(admin, "edit_get", target)).body.history.length, 4);
+  assertEquals((await portal(admin, "edit_restore", { id: pending.value.draft_id })).status, 400);
+
+  // Brief and packages-free event data: editing the brief renames the event.
+  const b = (await portal(admin, "edit_get", { kind: "event_brief", event_slug: slug })).body;
+  assertEquals((await portal(admin, "edit_save", { kind: "event_brief", event_slug: slug, value: { ...b.value, title: "Ramadan Packs 2027 (Cairo)" }, version: b.version })).status, 200);
+  assertEquals((await tool(token, "get_event", { event_slug: slug })).value.title, "Ramadan Packs 2027 (Cairo)");
+
+  // Fact sheet: a new library version plus this event's angle; published contacts with a source are fine.
+  const fsTarget = { kind: "fact_sheet", event_slug: slug, domain: "banquemisr.com" };
+  const f = (await portal(admin, "edit_get", fsTarget)).body;
+  assertEquals(f.value.angle_for_this_event, "Your Ramadan giving, at scale");
+  const reach = [{ channel: "email", value: "csr@banquemisr.com", label: "CSR", source_url: "https://banquemisr.com/csr" }];
+  const fsEdit = await portal(admin, "edit_save", { ...fsTarget, value: { ...f.value, sector: "Banking & finance", public_contacts: reach, angle_for_this_event: "Edited angle" }, version: f.version });
+  assertEquals(fsEdit.status, 200, JSON.stringify(fsEdit.body));
+  const lib = (await tool(token, "get_fact_sheet", { domain: "banquemisr.com" })).value;
+  assertEquals([lib.sheet.sector, lib.sheet.public_contacts[0].value, lib.verified_by], ["Banking & finance", "csr@banquemisr.com", admin.email]);
+  assertEquals((await sql`select count(*)::int as n from sp_fact_sheets`)[0].n, 2);
+  assertEquals((await tool(token, "get_prospect", { event_slug: slug, domain: "banquemisr.com" })).value.prospect.angle, "Edited angle");
+  const g = (await portal(admin, "edit_get", fsTarget)).body;
+  const swap = await portal(admin, "edit_save", { ...fsTarget, value: { ...g.value, domain: "cibeg.com" }, version: g.version });
+  assertEquals(swap.status, 400); assertStringIncludes(swap.body.error, "Keep the domain");
+
+  // A company with no sheet yet: the form starts with its name, website and sector; saving writes the first sheet.
+  const fresh = (await portal(admin, "edit_get", { kind: "fact_sheet", event_slug: slug, domain: "cibeg.com" })).body;
+  assertEquals([fresh.empty, fresh.value.company, fresh.value.domain], [true, "CIB", "cibeg.com"]);
+  const first = await portal(admin, "edit_save", { kind: "fact_sheet", event_slug: slug, domain: "cibeg.com", version: fresh.version,
+    value: { ...fresh.value, what_they_fund: [], csr_focus: [], past_student_or_ngo_sponsorships: [], size_signal: null, recent_news: [], unknowns: [], angle_for_this_event: "Banks fund Ramadan", angle_source_urls: [] } });
+  assertEquals(first.status, 200, JSON.stringify(first.body));
+  assertEquals((await tool(token, "get_fact_sheet", { domain: "cibeg.com" })).value.verified_by, admin.email);
+
+  // Angle and deck without slides edit directly; a deck with slides goes to Claude.
+  const a = (await portal(admin, "edit_get", { kind: "prospect_angle", event_slug: slug, domain: "cibeg.com" })).body;
+  assertEquals(a.value.angle, "Banks fund Ramadan");
+  assertEquals((await portal(admin, "edit_save", { kind: "prospect_angle", event_slug: slug, domain: "cibeg.com", value: { angle: "Banks love Ramadan", source_urls: [] }, version: a.version })).status, 200);
+  const dk = await tool(token, "save_personalized_deck", { event_slug: slug, domain: "banquemisr.com", deck });
+  assert(!dk.isError, dk.text);
+  await approveDraft(sql, head, dk.value.draft_id, {}, 90);
+  const dTarget = { kind: "personalized_deck", event_slug: slug, domain: "banquemisr.com" };
+  const d = (await portal(admin, "edit_get", dTarget)).body;
+  assertEquals(d.locked, null);
+  assertEquals((await portal(admin, "edit_save", { ...dTarget, value: { ...d.value, next_step: "Meet on 12 Jan" }, version: d.version })).status, 200);
+  await sql`update sp_prospects p set deck_url = 'https://docs.google.com/presentation/d/x' from sp_companies c where c.id = p.company_id and c.domain = 'banquemisr.com'`;
+  const locked = (await portal(admin, "edit_get", dTarget)).body;
+  assertStringIncludes(locked.locked, "/update-deck");
+  const refused = await portal(admin, "edit_save", { ...dTarget, value: locked.value, version: locked.version });
+  assertEquals(refused.status, 400); assertStringIncludes(refused.body.error, "/update-deck");
+
+  // Companies by hand: admins only; duplicates, archived and bad domains are clear.
+  assertEquals((await portal(head, "company_create", { name: "Edita", domain: "edita.com" })).status, 403);
+  const bad1 = await portal(admin, "company_create", { name: "X", domain: "not a domain" });
+  assertEquals(bad1.status, 400); assertStringIncludes(bad1.body.error, "domain");
+  const made = await portal(admin, "company_create", { name: "Edita", domain: "https://www.Edita.com/en", sector: "Food", event_slug: slug, why_fit: "Snacks for packs" });
+  assertEquals(made.status, 200, JSON.stringify(made.body)); assertEquals(made.body.domain, "edita.com");
+  assertStringIncludes(made.body.message, "Added Edita to the library. Added Edita to");
+  assert((await tool(token, "get_event", { event_slug: slug })).value.prospects.some((x: { domain: string; why_fit: string }) => x.domain === "edita.com" && x.why_fit === "Snacks for packs"));
+  const dup = await portal(admin, "company_create", { name: "Edita", domain: "edita.com" });
+  assertEquals(dup.status, 400); assertStringIncludes(dup.body.error, "already in the library");
+  await portal(head, "company_update", { domain: "edita.com", archived: true });
+  const arch = await portal(admin, "company_create", { name: "Edita", domain: "edita.com", event_slug: slug });
+  assertEquals(arch.status, 400); assertStringIncludes(arch.body.error, "archived");
+  // Name and sector: admins; Heads keep archive.
+  assertEquals((await portal(head, "company_update", { domain: "cibeg.com", name: "CIB Egypt" })).status, 403);
+  assertEquals((await portal(admin, "company_update", { domain: "cibeg.com", name: "CIB Egypt", sector: "Banks" })).status, 200);
+  assertEquals((await sql`select name, sector from sp_companies where domain = 'cibeg.com'`)[0], { name: "CIB Egypt", sector: "Banks" });
+
+  // Remove from the event straight from an Approvals card (Heads and admins, no comment).
+  const cibSheet = await tool(token, "save_fact_sheet", { event_slug: slug, sheet: { ...sheet("cibeg.com"), company: "CIB" } });
+  assertEquals((await portal(member, "remove_from_event", { id: cibSheet.value.draft_id })).status, 403);
+  const gone = await portal(head, "remove_from_event", { id: cibSheet.value.draft_id });
+  assertEquals(gone.status, 200, JSON.stringify(gone.body)); assertStringIncludes(gone.body.message, "Put it back");
+  // CIB has a library sheet now, so Claude's save became an angle: either way the draft is closed.
+  assertEquals(cibSheet.value.kind, "prospect_angle");
+  const latest = (await tool(token, "get_latest_draft", { kind: cibSheet.value.kind, event_slug: slug, domain: "cibeg.com" })).value;
+  assertEquals(latest.status, "rejected"); assertStringIncludes(latest.reject_reason, "Removed from the event");
+  assert(!(await tool(token, "get_event", { event_slug: slug })).value.prospects.some((x: { domain: string }) => x.domain === "cibeg.com"));
+  assertEquals((await portal(admin, "edit_get", { kind: "prospect_angle", event_slug: slug, domain: "cibeg.com" })).status, 400);
+  const cibRow = (await portal(head, "pipeline", { event_slug: slug })).body.prospects.find((x: { domain: string }) => x.domain === "cibeg.com");
+  assertEquals((await portal(head, "prospect_restore", { id: cibRow.id })).status, 200);
+  assertEquals((await tool(token, "get_prospect", { event_slug: slug, domain: "cibeg.com" })).value.prospect.angle, "Banks love Ramadan");
+  // Event-level drafts still need a rejection with a comment.
+  const pend = await tool(token, "save_general_pitch", { event_slug: slug, pitch });
+  const noWay = await portal(head, "remove_from_event", { id: pend.value.draft_id });
+  assertEquals(noWay.status, 400); assertStringIncludes(noWay.body.error, "comment");
+  assertEquals((await sql`select status from sp_drafts where id = ${pend.value.draft_id}`)[0].status, "awaiting_approval");
+  // A company's draft for a company not on the event: just closed.
+  const orphan = await tool(token, "save_prospect_angle", { event_slug: slug, domain: "banquemisr.com", angle: { angle: "Another angle", source_urls: [SRC] } });
+  assert(!orphan.isError, orphan.text);
+  await sql`delete from sp_deck_uploads`;
+  await sql`delete from sp_prospects p using sp_companies c where c.id = p.company_id and c.domain = 'banquemisr.com'`;
+  const closed = await portal(head, "remove_from_event", { id: orphan.value.draft_id });
+  assertEquals(closed.status, 200); assertStringIncludes(closed.body.message, "wasn't on the event");
+
+  // The team always keeps an admin: nobody can demote themselves, so the last one stays.
+  const self = await portal(admin, "user_save", { email: admin.email, role: "head" });
+  assertEquals(self.status, 400); assertStringIncludes(self.body.error, "own admin access");
+  assertEquals((await portal(admin, "user_save", { email: head.email, role: "admin" })).status, 200);
+  assertEquals((await portal(head, "user_save", { email: admin.email, role: "head" })).status, 200);
 }});
 
 Deno.test("buildMirror only has whitelisted columns", () => {

@@ -245,6 +245,17 @@ if anything is wrong. Fix what they ask, rebuild and check again.
 - *Anything about the Drive folder or the service account:* pass the message on;
   it says what the President has to fix. Offer the file for download meanwhile.
 
+**Drive problems in a successful reply:** if the reply has `drive_problems` (or its
+message says "Drive problem"), the upload worked but Drive refused part of the
+tidying (for example an older copy couldn't be trashed). Tell the user exactly what
+it says: it names what the President has to change in the Shared Drive.
+
+**Deck files only go through the portal.** Never create, upload, copy, move, rename or
+delete a deck file any other way: not with a Google Drive connector, not with Google
+Slides tools, not by asking the user to do it in Drive. The portal keeps one file per
+company and event, and only its upload link can do that. If a Google Drive tool
+offers to "add" the deck, don't: it would make a second copy the portal doesn't know.
+
 ## Step 6: Report
 
 Tell the user the slides wait in the portal's **Approvals** for a Head. The Head
@@ -254,8 +265,10 @@ looks at the slides themselves:
 - **Sent back with a comment:** run **`/update-deck`** for this company. Claude
   reads the comment, fixes the slides and sends them back for approval.
 
-Each company has one deck per event: a new version replaces the old file (it goes to
-Drive's trash), so never ask anyone to delete duplicates by hand. When the deck is
+Each company has one deck file per event. A new version is written into that same
+file once a Head approves it: the link, sharing and Drive's version history stay the
+same, so a sponsor who already has the link sees the new version. Never ask anyone
+to delete old decks or duplicates by hand. When the deck is
 sent to the company, log it with `/log-update` (stage `deck_sent`).
 
 ## An approved deck with no file

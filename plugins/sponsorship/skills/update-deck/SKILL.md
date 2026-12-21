@@ -63,8 +63,14 @@ Edit the deck content, starting from the version found in Step 1:
 Follow the personalized-deck skill's Steps 3 to 5 with the changed content: build
 the whole .pptx again by its Design rules, check every slide by eye, show the user the
 slides, then `save_personalized_deck` and upload the file with `get_deck_upload_link`
-(the new `draft_id`). The new version replaces the old one in Approvals, and the old
-file goes to Drive's trash: one deck per company and event.
+(the new `draft_id`). The new version replaces the old one in Approvals. Once a Head
+approves it, the portal writes it into the company's existing deck file: same link as
+before, one deck per company and event.
+
+Only the upload link changes deck files. Never use a Google Drive connector, Google
+Slides tools or the user's hands to add, replace, move or delete a deck file: a
+Drive connector can only add new files, which makes a second deck the portal doesn't
+know about. If the reply mentions a Drive problem, tell the user exactly what it says.
 
 ## Step 4: Report
 

@@ -150,7 +150,7 @@ export function buildServer(caller: Caller, base = ""): McpServer {
 
   server.registerTool("get_deck_upload_link", {
     title: "Get a link to upload a deck file",
-    description: "A one-time link (10 minutes) to upload the .pptx deck file you built. By default it is for the prospect's deck waiting for approval (saved with save_personalized_deck): the file is attached for the Head to review, and approving makes it the deck. With no pending deck, it is for the approved deck. The file goes to the event's folder in the team's Shared Drive (as Google Slides, or kept as .pptx). Send the file with PUT as the request body. Only the prospect's owner, the deck's author or a Head can upload.",
+    description: "A one-time link (10 minutes) to upload the .pptx deck file you built. By default it is for the prospect's deck waiting for approval (saved with save_personalized_deck): the file is attached for the Head to review, and approving makes it the deck. With no pending deck, it is for the approved deck. The file goes to the event's folder in the team's Shared Drive (as Google Slides, or kept as .pptx); each company has ONE deck file per event and new versions are written into it (same link). This link is the only way to add or change a deck file: never use a Google Drive connector or Slides tools for decks. Send the file with PUT as the request body. If the reply has drive_problems, tell the user exactly what they say. Only the prospect's owner, the deck's author or a Head can upload.",
     inputSchema: z.object({
       event_slug: EventSlug, domain: Domain,
       draft_id: z.string().uuid().optional().describe("The draft_id save_personalized_deck returned. Leave out to use the pending deck (or the approved one if none is pending)."),

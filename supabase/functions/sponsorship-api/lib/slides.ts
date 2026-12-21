@@ -287,77 +287,190 @@ export function themeFor(deck: Row, event: Row): EventTheme | null {
   return deck.theme ?? event.brief?.theme ?? null;
 }
 
-/** Makes the Slides file and returns its link. */
-export async function buildDeck(deck: Row, event: Row, folderId = deckFolder()): Promise<string> {
-  if (!folderId) {
-    throw new InputError("Google Slides decks aren't set up yet: the President needs to set SPONSORSHIP_DECK_FOLDER_ID (see the plugin README).");
-  }
-  const token = await googleAccessToken([
-    "https://www.googleapis.com/auth/drive",
-    "https://www.googleapis.com/auth/presentations",
-  ]);
-  const name = deckFileName(deck.company, event.title);
-  const folder = await eventFolder(token, folderId, event.title);
-  const file = await google(token, `${DRIVE}?supportsAllDrives=true&fields=id`, {
-    name, parents: [folder], mimeType: "application/vnd.google-apps.presentation",
-  });
-  const id = encodeURIComponent(file.id);
-  const slidesApi = `https://slides.googleapis.com/v1/presentations/${id}`;
-  // A new presentation starts with one empty slide. Ours go in first and that
-  // one is deleted after, so the file never has zero slides part-way through.
-  const { slides: existing = [] } = await google(token, `${slidesApi}?fields=slides(objectId)`);
-  const prefix = `rs${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
-  const requests = slideRequests(deckSlides(deck, event), 0, prefix, palette(themeFor(deck, event)), `Resala AUC × ${deck.company} · ${event.title}`);
-  for (const s of existing as Row[]) requests.push({ deleteObject: { objectId: s.objectId } });
-  await google(token, `${slidesApi}:batchUpdate`, { requests });
-  await trashOlderCopies(token, file.id, name, [folder, folderId]);
-  return `https://docs.google.com/presentation/d/${id}/edit`;
-}
+/* ---------- One deck file per company and event ---------- */
+//
+// Every company has ONE deck file per event, in that event's folder of the
+// team's Shared Drive. A new version is written INTO that file, so its link,
+// sharing and Drive version history stay the same:
+//
+//   new version (uploaded .pptx, reviewed slides, or a plain build)
+//        │
+//        ▼
+//   the company's deck file still there? ──no──▶ the new version becomes the file
+//        │yes                                    (older copies → Drive's trash)
+//        ▼
+//   write the new version into it ──fails──▶ same as "no", and the reason is
+//        │                                    reported (e.g. a missing Drive role)
+//        ▼
+//   rename it, move it to the event's folder, trash the review copy
+//
+// Nothing in Drive is ever silently skipped: problems come back as warnings
+// that Claude and the portal show.
 
 export type DeckFormat = "slides" | "pptx";
 export const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+const SLIDES_TYPE = "application/vnd.google-apps.presentation";
+const DRIVE = "https://www.googleapis.com/drive/v3/files";
+const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
+const FOLDER_TYPE = "application/vnd.google-apps.folder";
 
-/**
- * Puts a deck file Claude built into the deck folder and returns its link.
- * "slides" converts it to Google Slides (editable by the team); "pptx" keeps the file as is.
- */
-export async function uploadDeckFile(
-  bytes: Uint8Array, name: string, format: DeckFormat, eventTitle: string, folderId = deckFolder(),
-): Promise<string> {
-  if (!folderId) {
-    throw new InputError("Deck uploads aren't set up yet: the President needs to set SPONSORSHIP_DECK_FOLDER_ID (see the plugin README).");
+/** Where a deck version ended up. `updated`: written into the deck's existing file (same link). */
+export type Placed = { url: string; id: string; updated: boolean; warnings: string[] };
+
+/** A new version of a company's deck. Its content: `bytes` (a .pptx), or `fromId` (a Drive file, e.g. the reviewed slides). */
+export type SaveDeck = {
+  company: string; title: string; keepId?: string | null; format: DeckFormat;
+  bytes?: Uint8Array; fromId?: string;
+};
+
+/** What the server does in Drive for decks (a fake in tests). */
+export type DeckDrive = {
+  /** A file waiting for a Head's review, in the event's folder. */
+  review(bytes: Uint8Array, name: string, format: DeckFormat, eventTitle: string): Promise<Placed>;
+  /** A new version of the company's deck: written into `keepId` when it still exists. */
+  save(input: SaveDeck): Promise<Placed>;
+  /** Moves files to Drive's trash. Returns what went wrong, if anything. */
+  trash(ids: string[]): Promise<string[]>;
+};
+
+/** A Drive request that failed, with Google's status. */
+class DriveError extends Error {
+  constructor(readonly status: number, body: string) { super(`Google ${status}: ${body.slice(0, 300)}`); }
+}
+
+/** What to tell the team when Drive refuses to change or trash a file. */
+export function driveHelp(error: unknown): string {
+  const status = error instanceof DriveError ? error.status : 0;
+  if (status === 403 || status === 404) {
+    return `the portal's Google account (${robotEmail()}) can add files to the Shared Drive but not change or trash them. ` +
+      `In the Shared Drive, Manage members, give it the Content manager role (tell the President)`;
   }
-  const token = await googleAccessToken(["https://www.googleapis.com/auth/drive"]);
-  const folder = await eventFolder(token, folderId, eventTitle);
-  // Resumable upload: one call for the details, one for the bytes (no 5 MB cap).
-  const start = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,webViewLink", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": PPTX_TYPE },
-    body: JSON.stringify({
-      name: name.slice(0, 200), parents: [folder],
-      mimeType: format === "slides" ? "application/vnd.google-apps.presentation" : PPTX_TYPE,
-    }),
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Warnings as one sentence for a message, or "". */
+export function warningText(warnings: string[]): string {
+  const unique = [...new Set(warnings)];
+  return unique.length ? ` Drive problem: ${unique.join(" ")}` : "";
+}
+
+async function driveFetch(token: string, url: string, init: RequestInit = {}): Promise<Response> {
+  const response = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers ?? {}) } });
+  if (!response.ok) {
+    const text = await response.text();
+    // The folder-level problems keep their own explanations.
+    if (/storageQuotaExceeded|storage quota|SERVICE_DISABLED|has not been used|is disabled/i.test(text)) throw explain(response.status, text);
+    throw new DriveError(response.status, text);
+  }
+  return response;
+}
+
+const enc = encodeURIComponent;
+const linkFor = (id: string, mimeType: string) =>
+  mimeType === SLIDES_TYPE ? `https://docs.google.com/presentation/d/${enc(id)}/edit` : `https://drive.google.com/file/d/${enc(id)}/view`;
+
+/** A file's details, or null if it's gone or out of reach. */
+async function fileInfo(token: string, id: string | null | undefined): Promise<Row | null> {
+  if (!id) return null;
+  try {
+    const r = await driveFetch(token, `${DRIVE}/${enc(id)}?supportsAllDrives=true&fields=id,name,mimeType,parents,trashed`);
+    return await r.json();
+  } catch { return null; }
+}
+
+/** Resumable upload (no 5 MB cap): one call for the details, one for the bytes. */
+async function sendBytes(token: string, method: "POST" | "PATCH", url: string, meta: Row, bytes: Uint8Array): Promise<Row> {
+  const start = await driveFetch(token, url, {
+    method,
+    headers: { "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": PPTX_TYPE },
+    body: JSON.stringify(meta),
   });
-  if (!start.ok) throw explain(start.status, await start.text());
   await start.body?.cancel();
   const session = start.headers.get("location");
   if (!session) throw new Error("Google didn't return an upload address.");
   const put = await fetch(session, { method: "PUT", headers: { "Content-Type": PPTX_TYPE }, body: new Blob([bytes as Uint8Array<ArrayBuffer>]) });
   const text = await put.text();
-  if (!put.ok) throw explain(put.status, text);
-  const file = JSON.parse(text);
-  await trashOlderCopies(token, file.id, name.slice(0, 200), [folder, folderId]);
-  return format === "slides"
-    ? `https://docs.google.com/presentation/d/${encodeURIComponent(file.id)}/edit`
-    : String(file.webViewLink ?? `https://drive.google.com/file/d/${encodeURIComponent(file.id)}/view`);
+  if (!put.ok) throw new DriveError(put.status, text);
+  return JSON.parse(text);
 }
 
-/* ---------- One folder per event, one file per company ---------- */
+/** A new file in the folder. "slides" converts the .pptx to Google Slides (editable by the team). */
+async function createFile(token: string, bytes: Uint8Array, name: string, format: DeckFormat, folder: string): Promise<Row> {
+  return await sendBytes(token, "POST", `${UPLOAD}?uploadType=resumable&supportsAllDrives=true&fields=id,mimeType`, {
+    name: name.slice(0, 200), parents: [folder], mimeType: format === "slides" ? SLIDES_TYPE : PPTX_TYPE,
+  }, bytes);
+}
 
-const DRIVE = "https://www.googleapis.com/drive/v3/files";
-const FOLDER_TYPE = "application/vnd.google-apps.folder";
+/** Replaces a file's content, keeping its id, link and sharing (Drive keeps the old version in its history). */
+async function writeInto(token: string, id: string, bytes: Uint8Array): Promise<void> {
+  await sendBytes(token, "PATCH", `${UPLOAD}/${enc(id)}?uploadType=resumable&supportsAllDrives=true&fields=id`, {}, bytes);
+}
 
-/** The deck's file name. The same company and event always get the same name, so older copies can be found. */
+/** A deck file's content as a .pptx (Google Slides files are exported). */
+async function pptxOf(token: string, id: string): Promise<Uint8Array> {
+  const info = await fileInfo(token, id);
+  if (!info) throw new InputError("The new slides aren't in Drive anymore. Upload the deck again.");
+  const url = info.mimeType === SLIDES_TYPE
+    ? `${DRIVE}/${enc(id)}/export?mimeType=${enc(PPTX_TYPE)}`
+    : `${DRIVE}/${enc(id)}?alt=media&supportsAllDrives=true`;
+  return new Uint8Array(await (await driveFetch(token, url)).arrayBuffer());
+}
+
+async function drivePatch(token: string, id: string, params: string, body: Row): Promise<void> {
+  const r = await driveFetch(token, `${DRIVE}/${enc(id)}?supportsAllDrives=true${params}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  await r.body?.cancel();
+}
+
+/** Names the file as the deck, takes it out of the trash, and moves it into the event's folder. */
+async function placeFile(token: string, file: Row, folder: string, name: string): Promise<boolean> {
+  const parents: string[] = file.parents ?? [];
+  const moved = !parents.includes(folder);
+  if (moved) {
+    await drivePatch(token, file.id, `&addParents=${enc(folder)}&removeParents=${enc(parents.join(","))}`, { name, trashed: false });
+  } else if (file.name !== name || file.trashed) {
+    await drivePatch(token, file.id, "", { name, trashed: false });
+  }
+  return moved;
+}
+
+/** Moves files to Drive's trash (kept 30 days). Returns what went wrong. */
+async function trashIds(token: string, ids: string[]): Promise<string[]> {
+  const warnings: string[] = [];
+  for (const id of new Set(ids.filter(Boolean))) {
+    try { await drivePatch(token, id, "", { trashed: true }); } catch (error) {
+      if (error instanceof DriveError && error.status === 404) continue; // already gone
+      warnings.push(`An older copy couldn't be moved to Drive's trash: ${driveHelp(error)}.`);
+    }
+  }
+  return warnings;
+}
+
+/** A value inside a Drive search, quoted. */
+const quoted = (v: string) => `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+
+async function driveSearch(token: string, query: string): Promise<Row[]> {
+  const url = `${DRIVE}?supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives&orderBy=createdTime` +
+    `&pageSize=100&fields=${enc("files(id,name,parents)")}&q=${enc(query)}`;
+  return (await (await driveFetch(token, url)).json()).files ?? [];
+}
+
+/** Other files with this deck's name (older versions, re-uploads) go to the trash. */
+async function trashSameName(token: string, keepId: string, name: string, folders: string[]): Promise<{ trashed: number; warnings: string[] }> {
+  try {
+    const inFolders = [...new Set(folders)].map((f) => `${quoted(f)} in parents`).join(" or ");
+    const copies = await driveSearch(token,
+      `(${inFolders}) and name = ${quoted(name)} and mimeType != '${FOLDER_TYPE}' and trashed = false`);
+    const ids = copies.map((f) => f.id).filter((id) => id !== keepId);
+    const warnings = await trashIds(token, ids);
+    return { trashed: ids.length - warnings.length, warnings };
+  } catch (error) {
+    return { trashed: 0, warnings: [`Couldn't look for older copies: ${driveHelp(error)}.`] };
+  }
+}
+
+/** The deck's file name. The same company and event always get the same name. */
 export function deckFileName(company: string, eventTitle: string): string {
   return `${company} × Resala AUC: ${eventTitle}`.slice(0, 200);
 }
@@ -367,28 +480,9 @@ export function deckReviewName(company: string, eventTitle: string): string {
   return `${deckFileName(company, eventTitle).slice(0, 180)} (for review)`;
 }
 
-/** A value inside a Drive search, quoted. */
-const quoted = (v: string) => `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
-
 /** The file id inside a Google Slides or Drive link, or "" if there isn't one. */
 export function driveFileId(url: string | null | undefined): string {
   return /\/d\/([A-Za-z0-9_-]{10,})/.exec(String(url ?? ""))?.[1] ?? "";
-}
-
-async function driveSearch(token: string, query: string): Promise<Row[]> {
-  const url = `${DRIVE}?supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives&orderBy=createdTime` +
-    `&pageSize=100&fields=${encodeURIComponent("files(id,name,parents)")}&q=${encodeURIComponent(query)}`;
-  return (await google(token, url)).files ?? [];
-}
-
-async function drivePatch(token: string, id: string, params: string, body: Row): Promise<void> {
-  const response = await fetch(`${DRIVE}/${encodeURIComponent(id)}?supportsAllDrives=true${params}`, {
-    method: "PATCH",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const text = await response.text();
-  if (!response.ok) throw explain(response.status, text);
 }
 
 /** The event's folder inside the deck folder, made the first time. Named after the event. */
@@ -402,78 +496,143 @@ export async function eventFolder(token: string, root: string, eventTitle: strin
 }
 
 /**
- * Moves other files with this deck's name (older versions, re-uploads) to the
- * Drive trash, where they stay 30 days. Never fails the upload: the new file is
- * already in place.
+ * Saves a new version of a company's deck (see the diagram above). The deck's
+ * existing file (`keepId`) gets the new content when it can; otherwise the new
+ * version becomes the file and the old one goes to the trash.
  */
-async function trashOlderCopies(token: string, keepId: string, name: string, folders: string[]): Promise<number> {
-  try {
-    const inFolders = [...new Set(folders)].map((f) => `${quoted(f)} in parents`).join(" or ");
-    const copies = await driveSearch(token,
-      `(${inFolders}) and name = ${quoted(name)} and mimeType != '${FOLDER_TYPE}' and trashed = false`);
-    let n = 0;
-    for (const f of copies) {
-      if (f.id === keepId) continue;
-      await drivePatch(token, f.id, "", { trashed: true });
-      n++;
+export async function saveDeckWith(token: string, root: string, input: SaveDeck): Promise<Placed> {
+  if (!input.bytes && !input.fromId) throw new Error("A deck version needs its bytes or a file to copy.");
+  const folder = await eventFolder(token, root, input.title);
+  const name = deckFileName(input.company, input.title);
+  const warnings: string[] = [];
+  const keep = input.keepId && input.keepId !== input.fromId ? await fileInfo(token, input.keepId) : null;
+
+  if (keep) {
+    try {
+      await writeInto(token, keep.id, input.bytes ?? await pptxOf(token, input.fromId!));
+      try { await placeFile(token, keep, folder, name); } catch (error) {
+        warnings.push(`The deck couldn't be renamed or moved into the event's folder: ${driveHelp(error)}.`);
+      }
+      if (input.fromId) warnings.push(...await trashIds(token, [input.fromId]));
+      warnings.push(...(await trashSameName(token, keep.id, name, [folder, root])).warnings);
+      return { id: keep.id, url: linkFor(keep.id, keep.mimeType), updated: true, warnings };
+    } catch (error) {
+      if (error instanceof InputError) throw error;
+      warnings.push(`The new version couldn't be written into the deck's existing file (${driveHelp(error)}), so it was saved as a new file and the deck's link changed.`);
     }
-    return n;
-  } catch (error) {
-    console.error("Couldn't move older deck copies to the trash:", error);
-    return 0;
   }
+
+  // No existing file (or it couldn't be changed): the new version becomes the file.
+  let file: Row | null;
+  if (input.fromId) {
+    file = await fileInfo(token, input.fromId);
+    if (!file) throw new InputError("The new slides aren't in Drive anymore. Upload the deck again.");
+    try { await placeFile(token, file, folder, name); } catch (error) {
+      warnings.push(`The deck couldn't be renamed or moved into the event's folder: ${driveHelp(error)}.`);
+    }
+  } else {
+    file = await createFile(token, input.bytes!, name, input.format, folder);
+  }
+  if (keep) warnings.push(...await trashIds(token, [keep.id]));
+  warnings.push(...(await trashSameName(token, file!.id, name, [folder, root])).warnings);
+  return { id: file!.id, url: linkFor(file!.id, file!.mimeType), updated: false, warnings };
+}
+
+/** A file waiting for a Head's review (its own file, so the sponsor's link never shows unapproved slides). */
+export async function reviewFileWith(token: string, root: string, bytes: Uint8Array, name: string, format: DeckFormat, eventTitle: string): Promise<Placed> {
+  const folder = await eventFolder(token, root, eventTitle);
+  const file = await createFile(token, bytes, name, format, folder);
+  const { warnings } = await trashSameName(token, file.id, name.slice(0, 200), [folder, root]);
+  return { id: file.id, url: linkFor(file.id, file.mimeType), updated: false, warnings };
+}
+
+function rootOrThrow(root = deckFolder()): string {
+  if (!root) {
+    throw new InputError("Deck uploads aren't set up yet: the President needs to set SPONSORSHIP_DECK_FOLDER_ID (see the plugin README).");
+  }
+  return root;
+}
+
+const driveToken = () => googleAccessToken(["https://www.googleapis.com/auth/drive"]);
+
+/** The real Drive. */
+export const googleDeckDrive: DeckDrive = {
+  review: async (bytes, name, format, eventTitle) => {
+    const root = rootOrThrow();
+    return await reviewFileWith(await driveToken(), root, bytes, name, format, eventTitle);
+  },
+  save: async (input) => {
+    const root = rootOrThrow();
+    return await saveDeckWith(await driveToken(), root, input);
+  },
+  trash: async (ids) => {
+    if (!deckFolder() || !ids.filter(Boolean).length) return [];
+    return await trashIds(await driveToken(), ids);
+  },
+};
+
+/**
+ * Makes the deck in Google Slides from its approved text. If the company's
+ * deck is already a Google Slides file, its slides are replaced in place (same
+ * link); otherwise a new file is made and saved as the deck.
+ */
+export async function buildDeck(deck: Row, event: Row, keepId?: string | null, folderId = deckFolder()): Promise<Placed> {
+  if (!folderId) {
+    throw new InputError("Google Slides decks aren't set up yet: the President needs to set SPONSORSHIP_DECK_FOLDER_ID (see the plugin README).");
+  }
+  const token = await googleAccessToken([
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/presentations",
+  ]);
+  const name = deckFileName(deck.company, event.title);
+  const folder = await eventFolder(token, folderId, event.title);
+  const keep = await fileInfo(token, keepId);
+  const inPlace = keep?.mimeType === SLIDES_TYPE;
+  const id = inPlace ? keep!.id : (await google(token, `${DRIVE}?supportsAllDrives=true&fields=id`, {
+    name, parents: [folder], mimeType: SLIDES_TYPE,
+  })).id;
+  const slidesApi = `https://slides.googleapis.com/v1/presentations/${enc(id)}`;
+  // Ours go in first and the old ones are deleted after, so the file never has zero slides part-way through.
+  const { slides: existing = [] } = await google(token, `${slidesApi}?fields=slides(objectId)`);
+  const prefix = `rs${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+  const requests = slideRequests(deckSlides(deck, event), 0, prefix, palette(themeFor(deck, event)), `Resala AUC × ${deck.company} · ${event.title}`);
+  for (const s of existing as Row[]) requests.push({ deleteObject: { objectId: s.objectId } });
+  await google(token, `${slidesApi}:batchUpdate`, { requests });
+  if (inPlace) {
+    const warnings: string[] = [];
+    try { await placeFile(token, keep!, folder, name); } catch (error) {
+      warnings.push(`The deck couldn't be renamed or moved into the event's folder: ${driveHelp(error)}.`);
+    }
+    warnings.push(...(await trashSameName(token, id, name, [folder, folderId])).warnings);
+    return { id, url: linkFor(id, SLIDES_TYPE), updated: true, warnings };
+  }
+  // A new Slides file: it becomes the deck (an older .pptx deck gets its content, keeping that link).
+  return await saveDeckWith(token, folderId, { company: deck.company, title: event.title, keepId, fromId: id, format: "slides" });
 }
 
 /**
  * Tidies the deck folder: each company's current deck goes into its event's
- * folder, and other files with the same name go to the Drive trash.
+ * folder under the deck's name, and other files with the same name go to the trash.
  */
 export async function tidyDeckFolder(
-  decks: { company: string; title: string; deck_url: string }[], root = deckFolder(),
-): Promise<{ moved: number; trashed: number; skipped: number }> {
-  if (!root) throw new InputError("Deck uploads aren't set up yet: the President needs to set SPONSORSHIP_DECK_FOLDER_ID (see the plugin README).");
-  const token = await googleAccessToken(["https://www.googleapis.com/auth/drive"]);
-  const result = { moved: 0, trashed: 0, skipped: 0 };
+  decks: { company: string; title: string; deck_url: string; deck_file_id?: string | null }[], root = deckFolder(),
+): Promise<{ moved: number; trashed: number; skipped: number; warnings: string[] }> {
+  rootOrThrow(root);
+  const token = await driveToken();
+  const result = { moved: 0, trashed: 0, skipped: 0, warnings: [] as string[] };
   const folders = new Map<string, string>();
   for (const d of decks) {
-    const r = await placeDeck(token, root, d, folders);
-    if (r === null) { result.skipped++; continue; }
-    result.moved += r.moved ? 1 : 0;
-    result.trashed += r.trashed;
+    const file = await fileInfo(token, d.deck_file_id || driveFileId(d.deck_url));
+    if (!file) { result.skipped++; continue; }
+    let folder = folders.get(d.title);
+    if (!folder) { folder = await eventFolder(token, root, d.title); folders.set(d.title, folder); }
+    const name = deckFileName(d.company, d.title);
+    try { if (await placeFile(token, file, folder, name)) result.moved++; } catch (error) {
+      result.warnings.push(`${d.company}'s deck couldn't be moved or renamed: ${driveHelp(error)}.`);
+    }
+    const t = await trashSameName(token, file.id, name, [folder, root]);
+    result.trashed += t.trashed;
+    result.warnings.push(...t.warnings);
   }
   return result;
-}
-
-/**
- * Makes one deck file the company's deck for the event: named as the final
- * deck, in the event's folder, with older copies in the trash. null if the
- * file can't be found.
- */
-async function placeDeck(
-  token: string, root: string, d: { company: string; title: string; deck_url: string }, folders = new Map<string, string>(),
-): Promise<{ moved: boolean; trashed: number } | null> {
-  const id = driveFileId(d.deck_url);
-  if (!id) return null;
-  let folder = folders.get(d.title);
-  if (!folder) { folder = await eventFolder(token, root, d.title); folders.set(d.title, folder); }
-  let file: Row;
-  try {
-    file = await google(token, `${DRIVE}/${encodeURIComponent(id)}?supportsAllDrives=true&fields=name,parents,trashed`);
-  } catch { return null; } // gone, or outside the team's Drive
-  const parents: string[] = file.parents ?? [];
-  const name = deckFileName(d.company, d.title);
-  const moved = !parents.includes(folder);
-  if (moved) {
-    await drivePatch(token, id, `&addParents=${encodeURIComponent(folder)}&removeParents=${encodeURIComponent(parents.join(","))}`, { name, trashed: false });
-  } else if (file.name !== name || file.trashed) {
-    await drivePatch(token, id, "", { name, trashed: false });
-  }
-  return { moved, trashed: await trashOlderCopies(token, id, name, [folder, root]) };
-}
-
-/** After a Head approves a deck's slides: the reviewed file becomes the deck (renamed, older copies trashed). */
-export async function finalizeApprovedDeck(d: { company: string; title: string; deck_url: string }, root = deckFolder()): Promise<void> {
-  if (!root) return;
-  const token = await googleAccessToken(["https://www.googleapis.com/auth/drive"]);
-  await placeDeck(token, root, d);
 }

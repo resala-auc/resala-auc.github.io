@@ -1,16 +1,18 @@
 // JSON API for the sponsorship portal (sponsorship/index.html on the site).
 // Every call is POST {action, ...}. All but "signin" need a portal session.
-import { approveDraft, rejectDraft } from "./approvals.ts";
+import { approveDraft, rejectDraft, removeFromEvent } from "./approvals.ts";
 import {
   atLeast, AuthError, type Caller, createSessionToken, hashToken, newConnectorToken, normalizeEmail,
   requireRole, ROLES, TOKEN_LIFETIME_DAYS, verifyGoogleIdToken,
 } from "./auth.ts";
 import { callerByEmail, type Row, type Sql, staleDays, type Tx } from "./db.ts";
 import { z } from "./deps.ts";
-import { INTERESTS, STAGES } from "./schemas.ts";
+import { EDITABLE_KINDS, formSchemas, INTERESTS, STAGES } from "./schemas.ts";
+import { addToEvent, createCompany, getEdit, restoreVersion, saveAdminEdit } from "./edits.ts";
 import { decide, describeConnect } from "./oauth.ts";
 import { exportMirror } from "./sheet.ts";
-import { buildDeck, finalizeApprovedDeck, tidyDeckFolder } from "./slides.ts";
+import { finishApprovedDeck, trashReviewCopy } from "./deckupload.ts";
+import { buildDeck, driveFileId, type Placed, tidyDeckFolder, warningText } from "./slides.ts";
 import { eventBySlug, listEvents } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
 
@@ -18,6 +20,7 @@ export type PortalEnv = { googleClientId: string; sessionSecret: string };
 
 const Id = z.string().uuid();
 const Slug = z.string().trim().min(1).max(60);
+const EditTarget = z.object({ kind: z.enum(EDITABLE_KINDS), event_slug: Slug, domain: z.string().trim().max(120).optional() });
 const OptionalDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
 
 const MAX_ACTIVE_TOKENS = 5;
@@ -72,19 +75,51 @@ export async function handle(
       const input = parse(z.object({ id: Id, payload: z.unknown().optional(), remove: z.array(z.number().int().min(0)).max(100).optional() }), body);
       const result = await approveDraft(sql, caller, input.id, { payload: input.payload, remove: input.remove }, staleDays());
       if (result.deck_file) {
-        // The reviewed slides become the deck file: final name, event folder, older copies trashed.
-        // The link stays the same, so a Drive hiccup here doesn't undo the approval.
-        try { await finalizeApprovedDeck(result.deck_file); } catch (error) {
-          console.error("Couldn't finish the approved deck in Drive:", error);
-          result.message += " (Couldn't rename it in Drive; the link works. A Head can run Tidy the decks folder.)";
-        }
+        // The reviewed slides go into the company's deck file (same link). A Drive
+        // problem doesn't undo the approval: it is reported in the message.
+        result.message += await finishApprovedDeck(sql, result.deck_file);
         delete result.deck_file;
       }
       return result;
     }
     case "reject": {
       const input = parse(z.object({ id: Id, reason: z.string().max(1000) }), body);
-      return await rejectDraft(sql, caller, input.id, input.reason);
+      const rejected = await rejectDraft(sql, caller, input.id, input.reason);
+      // Sent-back slides won't become the deck: their review copy goes to Drive's trash.
+      const problem = await trashReviewCopy(sql, input.id);
+      return problem ? { ...rejected, message: `Sent back.${problem}` } : rejected;
+    }
+    case "remove_from_event": {
+      const input = parse(z.object({ id: Id }), body);
+      const removed = await removeFromEvent(sql, caller, input.id);
+      return { ...removed, message: removed.message + await trashReviewCopy(sql, input.id) };
+    }
+
+    /* ----- Admin edits of approved data (lib/edits.ts) ----- */
+    case "edit_schemas":
+      requireRole(caller, "admin", "edit approved data");
+      return formSchemas();
+    case "edit_get": {
+      const input = parse(EditTarget, body);
+      return await getEdit(sql, caller, input);
+    }
+    case "edit_save": {
+      const input = parse(EditTarget.extend({ value: z.unknown(), version: z.string().max(100) }), body);
+      return await saveAdminEdit(sql, caller, input, staleDays());
+    }
+    case "edit_restore": {
+      const input = parse(z.object({ id: Id }), body);
+      return await restoreVersion(sql, caller, input.id, staleDays());
+    }
+    case "company_create": {
+      const input = parse(z.object({
+        name: z.string().trim().min(1).max(120),
+        domain: z.string().trim().min(1).max(120),
+        sector: z.string().trim().max(80).default(""),
+        event_slug: Slug.optional(),
+        why_fit: z.string().trim().max(800).default(""),
+      }), body);
+      return await createCompany(sql, caller, input);
     }
     case "history": {
       const input = parse(z.object({ event_slug: Slug }), body);
@@ -167,24 +202,18 @@ export async function handle(
       const event = await eventBySlug(sql, input.event_slug);
       const domain = normalizeDomain(input.domain);
       const [company] = await sql`select id, name, archived from sp_companies where domain = ${domain} and approved`;
-      if (!company) throw new InputError(`${domain} is not in the companies library. New companies come in through a prospect list (/prospect-list).`);
+      if (!company) throw new InputError(`${domain} is not in the companies library. Add it on the Companies page (admins) or through a prospect list (/prospect-list).`);
       if (company.archived) throw new InputError(`${company.name} is archived in the library. Restore it there first.`);
-      const [row] = await sql`
-        insert into sp_prospects (event_id, company_id, why_fit) values (${event.id}, ${company.id}, ${input.why_fit})
-        on conflict (event_id, company_id) do update set
-          removed_at = null, removed_by = null, removed_reason = '', updated_at = now(),
-          why_fit = case when excluded.why_fit = '' then sp_prospects.why_fit else excluded.why_fit end
-        returning (xmax = 0) as inserted`;
-      return { saved: true, message: row.inserted ? `Added ${company.name} to ${event.title}.` : `${company.name} is on ${event.title} (restored if it was removed).` };
+      return { saved: true, message: await addToEvent(sql, event, company, input.why_fit) };
     }
     case "tidy_decks": {
       requireRole(caller, "head", "tidy the decks folder");
       const decks = await sql`
-        select c.name as company, e.title, p.deck_url from sp_prospects p
+        select c.name as company, e.title, p.deck_url, p.deck_file_id from sp_prospects p
         join sp_companies c on c.id = p.company_id join sp_events e on e.id = p.event_id
         where p.deck_url is not null order by e.title, c.name`;
-      const r = await tidyDeckFolder(decks as unknown as { company: string; title: string; deck_url: string }[]);
-      return { ...r, message: `Done. ${r.moved} moved into event folders, ${r.trashed} older copies moved to Drive's trash${r.skipped ? `, ${r.skipped} couldn't be found` : ""}.` };
+      const r = await tidyDeckFolder(decks as unknown as { company: string; title: string; deck_url: string; deck_file_id: string | null }[]);
+      return { ...r, message: `Done. ${r.moved} moved into event folders, ${r.trashed} older copies moved to Drive's trash${r.skipped ? `, ${r.skipped} couldn't be found` : ""}.` + warningText(r.warnings) };
     }
     case "deck_build": {
       const input = parse(z.object({ id: Id, again: z.boolean().default(false) }), body);
@@ -218,11 +247,17 @@ export async function handle(
     }
     case "company_update": {
       requireRole(caller, "head", "change the library");
-      const input = parse(z.object({ domain: z.string(), archived: z.boolean().optional(), previously_sponsored: z.boolean().optional() }), body);
+      const input = parse(z.object({
+        domain: z.string(), archived: z.boolean().optional(), previously_sponsored: z.boolean().optional(),
+        name: z.string().trim().min(1).max(120).optional(), sector: z.string().trim().max(80).optional(),
+      }), body);
+      if (input.name !== undefined || input.sector !== undefined) requireRole(caller, "admin", "rename companies or change their sector");
       const [row] = await sql`
         update sp_companies set
           archived = coalesce(${input.archived ?? null}, archived),
-          previously_sponsored = coalesce(${input.previously_sponsored ?? null}, previously_sponsored)
+          previously_sponsored = coalesce(${input.previously_sponsored ?? null}, previously_sponsored),
+          name = coalesce(${input.name ?? null}, name),
+          sector = coalesce(${input.sector ?? null}, sector)
         where domain = ${normalizeDomain(input.domain)} returning id`;
       if (!row) throw new InputError("That company is not in the library.");
       return { saved: true };
@@ -293,7 +328,8 @@ export async function handle(
       }), body);
       const email = normalizeEmail(input.email);
       if (email === caller.email && (input.role !== "admin" || !input.active)) {
-        throw new InputError("You can't remove your own President access. Make someone else admin first, and have them change yours.");
+        // Only an admin can change roles and never their own, so the team always keeps an admin.
+        throw new InputError("You can't remove your own admin access. Make someone else admin first, and have them change yours.");
       }
       await sql.begin(async (tx: Tx) => {
         await tx`
@@ -326,11 +362,12 @@ export async function handle(
  * `again` (then the older file goes to Drive's trash).
  */
 export async function makeDeck(
-  sql: Sql, caller: Caller, id: string, again: boolean, build = buildDeck,
+  sql: Sql, caller: Caller, id: string, again: boolean,
+  build: (deck: Row, event: Row, keepId: string | null) => Promise<Placed> = buildDeck,
 ): Promise<{ deck_url: string; message: string }> {
   requireRole(caller, "member", "make decks");
   const [p] = await sql`
-    select p.owner_email, p.deck, p.deck_url, e.title, e.brief
+    select p.owner_email, p.deck, p.deck_url, p.deck_file_id, e.title, e.brief
     from sp_prospects p join sp_events e on e.id = p.event_id where p.id = ${id}`;
   if (!p) throw new InputError("That prospect does not exist.");
   if (p.owner_email !== caller.email && !atLeast(caller, "head")) {
@@ -345,13 +382,16 @@ export async function makeDeck(
     returning deck, deck_draft_id`;
   if (!claimed) throw new InputError("The deck is being made right now. Wait a minute and refresh.");
   try {
-    const url = await build(claimed.deck, { title: p.title, brief: p.brief });
+    const placed = await build(claimed.deck, { title: p.title, brief: p.brief }, p.deck_file_id ?? (driveFileId(p.deck_url) || null));
     // Only if the deck wasn't replaced by a newer approved version meanwhile.
     const [done] = await sql`
-      update sp_prospects set deck_url = ${url}, deck_made_at = now(), deck_started_at = null
+      update sp_prospects set deck_url = ${placed.url}, deck_file_id = ${placed.id}, deck_made_at = now(), deck_started_at = null
       where id = ${id} and deck_draft_id is not distinct from ${claimed.deck_draft_id} returning id`;
     if (!done) throw new InputError("A newer version of the deck was approved while this one was being made. Make the deck again.");
-    return { deck_url: url, message: "Made the deck in Google Slides. Check it, then send it from Drive." };
+    return {
+      deck_url: placed.url,
+      message: (placed.updated ? "Updated the deck's Google Slides file (same link). Check it, then send it." : "Made the deck in Google Slides. Check it, then send it from Drive.") + warningText(placed.warnings),
+    };
   } catch (error) {
     await sql`update sp_prospects set deck_started_at = null where id = ${id}`;
     throw error;

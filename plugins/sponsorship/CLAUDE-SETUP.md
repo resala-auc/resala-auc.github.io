@@ -57,7 +57,7 @@ Ask two things:
    add their email on the portal's **Team** page as `member`. Stop here until that's
    done.
 3. Once in, note their **role** (shown at the top): `member` can run every skill and
-   save; `viewer` can only read; `head` also approves; `admin` is the President.
+   save; `viewer` can only read; `head` also approves; `admin` can do everything (edit approved data, add companies, manage the team).
 
 ### Step 3A: Connect the Claude app (claude.ai, desktop, phone)
 
