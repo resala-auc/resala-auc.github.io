@@ -30,7 +30,7 @@ export type Task = {
   who: Assignees;
 };
 
-export type Missing = { key: "fact_sheet" | "angle" | "why_fit" | "deck"; label: string; command?: string };
+export type Missing = { key: "fact_sheet" | "angle" | "why_fit" | "contact" | "deck"; label: string; command?: string };
 
 export type ProspectFacts = {
   id: string;
@@ -51,6 +51,7 @@ export type ProspectFacts = {
   has_fact_sheet: boolean;
   angle: string;
   why_fit: string;
+  has_contact: boolean;          // a person at the company is picked for this event (typed by the team, never sent to Claude)
   updated_on: string;
   latest_update: { id: string; next_step: string; next_step_date: string | null } | null;
 };
@@ -101,12 +102,14 @@ const route = (slug: string, domain?: string) =>
   `#event/${encodeURIComponent(slug)}${domain ? `/${encodeURIComponent(domain)}` : ""}`;
 
 /* ---------- what a company on an event still needs ---------- */
-export function missingParts(p: Pick<ProspectFacts, "has_fact_sheet" | "angle" | "why_fit" | "has_deck" | "deck_url" | "deck_pending" | "event_has_pitch" | "domain" | "event_slug">): Missing[] {
+export function missingParts(p: Pick<ProspectFacts, "has_fact_sheet" | "angle" | "why_fit" | "has_contact" | "has_deck" | "deck_url" | "deck_pending" | "event_has_pitch" | "domain" | "event_slug">): Missing[] {
   const out: Missing[] = [];
   const target = `${p.domain} for ${p.event_slug}`;
   if (!p.has_fact_sheet) out.push({ key: "fact_sheet", label: "Fact sheet", command: `/fact-sheet ${target}` });
   if (!p.angle.trim()) out.push({ key: "angle", label: "Angle for this event", command: `/fact-sheet ${target}` });
   if (!p.why_fit.trim()) out.push({ key: "why_fit", label: "Why they fit" });
+  // Typed by the team (Claude never sees people), so there is no command for it.
+  if (!p.has_contact) out.push({ key: "contact", label: "Contact person" });
   // A deck needs the general pitch first, so it only counts as missing after that.
   if (p.event_has_pitch && !p.has_deck && !p.deck_url && !p.deck_pending) {
     out.push({ key: "deck", label: "Deck", command: `/personalized-deck ${target}` });

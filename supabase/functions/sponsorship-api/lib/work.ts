@@ -39,6 +39,7 @@ export function prospectFacts(r: Row, event: Row): ProspectFacts {
     last_contact: day(r.last_contact), deck_sent_on: day(r.deck_sent_on), deck_url: r.deck_url ?? null,
     deck_made_on: day(r.deck_made_at), has_deck: Boolean(r.deck), deck_pending: Boolean(r.deck_pending),
     has_fact_sheet: Boolean(r.has_fact_sheet), angle: r.angle ?? "", why_fit: r.why_fit ?? "",
+    has_contact: Boolean(r.has_contact),
     updated_on: day(r.updated_at) ?? "", latest_update: r.latest_update ?? null,
   };
 }
@@ -63,6 +64,7 @@ export async function work(sql: Sql, caller: Caller, scope: "mine" | "team") {
            p.deck_sent_on, p.deck_url, p.deck_made_at, p.deck is not null as deck, p.angle, p.why_fit, p.updated_at,
            p.amount_egp, p.interest,
            exists(select 1 from sp_fact_sheets s where s.company_id = c.id) as has_fact_sheet,
+           exists(select 1 from sp_people pp where pp.id = p.person_id and pp.removed_at is null) as has_contact,
            exists(select 1 from sp_drafts d where d.event_id = p.event_id and d.company_id = c.id
                     and d.kind = 'personalized_deck' and d.status = 'awaiting_approval') as deck_pending,
            (select json_build_object('id', u.id, 'next_step', u.next_step, 'next_step_date', u.next_step_date::text)

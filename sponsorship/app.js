@@ -14,16 +14,17 @@ import { handlers as shellHandlers, renderPage } from "./js/shell.js";
 import { editorMsg, handlers as editHandlers, isEditing, redrawFields } from "./js/edit.js";
 import { applyDraftFilter, handlers as inboxHandlers, updatePicked } from "./js/pages/inbox.js";
 import { applyPipelineFilter, handlers as eventHandlers } from "./js/pages/event.js";
-import { handlers as libraryHandlers } from "./js/pages/library.js";
+import { applyLibFilter, handlers as libraryHandlers, setLibSector } from "./js/pages/library.js";
 import { handlers as companyHandlers } from "./js/pages/company.js";
 import { handlers as setupHandlers } from "./js/pages/setup.js";
 import { handlers as teamHandlers } from "./js/pages/team.js";
 import { handlers as workHandlers } from "./js/pages/work.js";
-import { handlers as prospectHandlers } from "./js/pages/prospect.js";
+import { handlers as peopleHandlers } from "./js/people.js";
+import { handlers as prospectHandlers, pickPersonChanged } from "./js/pages/prospect.js";
 
 const handlers = {
   ...shellHandlers, ...editHandlers, ...inboxHandlers, ...eventHandlers,
-  ...libraryHandlers, ...companyHandlers, ...setupHandlers, ...teamHandlers, ...workHandlers, ...prospectHandlers,
+  ...libraryHandlers, ...companyHandlers, ...setupHandlers, ...teamHandlers, ...workHandlers, ...prospectHandlers, ...peopleHandlers,
 };
 
 app.addEventListener("click", async (event) => {
@@ -57,6 +58,8 @@ app.addEventListener("change", (event) => {
   }
   if (t.dataset.select) { filters[t.dataset.select] = t.value; applyDraftFilter(); }
   else if (t.id === "pipe-filter") { filters.pipe = t.value; applyPipelineFilter(); }
+  else if (t.id === "lib-sector") setLibSector(t.value);
+  else if (t.id === "pick-person") pickPersonChanged(t);
   else if (t.id === "pick-all") {
     for (const box of app.querySelectorAll("#draft-list [data-draft]:not([hidden]) [data-pick]")) box.checked = t.checked;
     updatePicked();
@@ -64,9 +67,7 @@ app.addEventListener("change", (event) => {
 });
 app.addEventListener("input", (event) => {
   if (event.target.id === "pipe-search") return applyPipelineFilter();
-  if (event.target.id !== "lib-filter") return;
-  const q = event.target.value.trim().toLowerCase();
-  for (const row of document.querySelectorAll("#lib-rows tr")) row.hidden = q && !row.dataset.text.includes(q);
+  if (event.target.id === "lib-filter") return applyLibFilter();
 });
 
 setRenderer(renderPage);

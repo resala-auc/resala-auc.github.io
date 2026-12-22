@@ -12,7 +12,7 @@ function prospect(over: Partial<ProspectFacts> = {}): ProspectFacts {
     id: "p1", event_slug: "ramadan-packs-2027", event_title: "Ramadan Packs 2027", event_has_pitch: true,
     company: "Juhayna", domain: "juhayna.com", stage: "approved", owner_email: "nour@aucegypt.edu", added_by: null,
     last_contact: null, deck_sent_on: null, deck_url: null, deck_made_on: null, has_deck: true, deck_pending: false,
-    has_fact_sheet: true, angle: "Dairy for iftar", why_fit: "Food brand, Ramadan ads", updated_on: "2027-01-19",
+    has_fact_sheet: true, angle: "Dairy for iftar", why_fit: "Food brand, Ramadan ads", has_contact: true, updated_on: "2027-01-19",
     latest_update: null, ...over,
   };
 }
@@ -31,11 +31,12 @@ Deno.test("a fully researched approved company has nothing to do", () => {
 });
 
 Deno.test("missingParts: each item, and the deck only after the general pitch", () => {
-  const all = missingParts(prospect({ has_fact_sheet: false, angle: " ", why_fit: "", has_deck: false }));
-  assertEquals(all.map((m) => m.key), ["fact_sheet", "angle", "why_fit", "deck"]);
+  const all = missingParts(prospect({ has_fact_sheet: false, angle: " ", why_fit: "", has_contact: false, has_deck: false }));
+  assertEquals(all.map((m) => m.key), ["fact_sheet", "angle", "why_fit", "contact", "deck"]);
   assertEquals(all[0].command, "/fact-sheet juhayna.com for ramadan-packs-2027");
-  assertEquals(all[3].command, "/personalized-deck juhayna.com for ramadan-packs-2027");
+  assertEquals(all[4].command, "/personalized-deck juhayna.com for ramadan-packs-2027");
   assertEquals(all[2].command, undefined); // typed in the portal, no skill
+  assertEquals(all[3].command, undefined); // people never go through Claude
   // No pitch yet: a deck can't be made, so it isn't "missing".
   assertEquals(missingParts(prospect({ has_deck: false, event_has_pitch: false })), []);
   // A deck waiting for approval, or a file without a text deck, counts as there.

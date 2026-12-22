@@ -1,7 +1,8 @@
 // One company on one event (#event/<slug>/<domain>): what to do next, the
 // stage bar, why them (with what's still missing and the Claude command for
 // each), tracking fields, the timeline of updates, and the deck.
-import { INTERESTS, INTEREST_LABEL, S, STAGES, STAGE_LABEL, Safe, call, can, day, egp, html, isoDay, ownerName, pageHead, safeUrl } from "../core.js";
+import { INTERESTS, INTEREST_LABEL, S, STAGES, STAGE_LABEL, Safe, call, can, day, egp, flash, html, isoDay, ownerName, pageHead, render, safeUrl } from "../core.js";
+import { personForm } from "../people.js";
 import { discussion, reach } from "../content.js";
 import { editButton } from "../edit.js";
 import { deckSection, interestChip, saveProspect, setPipeline } from "./event.js";
@@ -23,7 +24,7 @@ export function missingList(p) {
       <li><span class="miss-dot" aria-hidden="true"></span><span class="miss-label">${m.label}</span>
         ${m.command
           ? html`<code>${m.command}</code><button type="button" class="btn btn-secondary btn-sm" data-action="copy-text" data-text="${m.command}">Copy</button>`
-          : html`<span class="small muted">${m.key === "why_fit" ? (can("head") ? "Write it under Track." : "A Head writes it.") : ""}</span>`}
+          : html`<span class="small muted">${m.key === "why_fit" ? (can("head") ? "Write it under Track." : "A Head writes it.") : m.key === "contact" ? (can("member") ? "Pick or add one under Track." : "The team adds one.") : ""}</span>`}
       </li>`)}</ul>`;
 }
 
@@ -40,8 +41,46 @@ function stageBar(p, editable) {
     </ol>`;
 }
 
+// Who the team talks to there for this event: one of the company's people (kept on the company page).
+function contactPicker(p) {
+  const picked = p.people.find((x) => x.id === p.person_id);
+  return html`
+    <label>Contact person
+      <select id="pick-person" data-id="${p.id}" data-current="${picked ? picked.id : ""}">
+        <option value="">${p.people.length ? "Nobody picked yet" : "No one saved at this company yet"}</option>
+        ${p.people.map((x) => html`<option value="${x.id}" ${x.id === p.person_id ? new Safe("selected") : ""}>${x.name || x.email || x.phone}${x.role ? ` · ${x.role}` : ""}${x.is_main ? " (main contact)" : ""}</option>`)}
+        <option value="__new">+ Add a new person…</option>
+      </select></label>
+    ${picked ? html`<div class="picked small">
+        ${picked.email ? html`<a href="mailto:${picked.email}">${picked.email}</a>` : ""}${picked.email && picked.phone ? " · " : ""}${picked.phone ? html`<a href="tel:${picked.phone.replace(/[^\d+]/g, "")}">${picked.phone}</a>` : ""}
+        ${picked.email ? html` <button type="button" class="btn btn-secondary btn-sm" data-action="copy-text" data-text="${picked.email}">Copy email</button>` : ""}
+      </div>` : ""}
+    <div class="person-new" hidden>${personForm({}, { domain: p.domain, prospectId: p.id })}</div>
+    <p class="small muted"><a href="#company/${encodeURIComponent(p.domain)}">Everyone at ${p.company}</a></p>`;
+}
+
+/** The contact picker changed: save the pick, or open the new-person form. */
+export async function pickPersonChanged(select) {
+  const box = select.closest("[data-prospect]").querySelector(".person-new");
+  if (select.value === "__new") {
+    box.hidden = false;
+    box.querySelector('[data-pf="name"]').focus();
+    return;
+  }
+  box.hidden = true;
+  const msg = select.closest("[data-prospect]").querySelector("[data-save-msg]");
+  try {
+    await call("prospect_update", { id: select.dataset.id, person_id: select.value || null });
+    flash(msg, true, "Saved.");
+    setTimeout(render, 500);
+  } catch (error) {
+    select.value = select.dataset.current ?? "";
+    flash(msg, false, error.message);
+  }
+}
+
 function trackForm(p, editable) {
-  const contacts = "contact_email" in p;
+  const contacts = "people" in p;
   if (!can("member")) return html`<p class="small muted">Owner: ${p.owner_email ? ownerName(p.owner_email) : "none"}</p>`;
   return html`
     <div class="grid-form one-col">
@@ -57,10 +96,8 @@ function trackForm(p, editable) {
         <label>Owner <input type="email" data-field="owner_email" value="${p.owner_email ?? ""}" placeholder="name@aucegypt.edu"></label>
         <label>Why they fit <span class="small muted">(Claude reads this)</span><textarea data-field="why_fit" rows="2" maxlength="800">${p.why_fit ?? ""}</textarea></label>` : ""}
       ${contacts ? html`
-        <p class="small muted lock">Contacts and notes stay in the portal. Claude never sees them.</p>
-        <label>Contact name <input type="text" data-field="contact_name" value="${p.contact_name}" maxlength="200"></label>
-        <label>Contact email <input type="email" data-field="contact_email" value="${p.contact_email}" maxlength="200"></label>
-        <label>Contact phone <input type="text" data-field="contact_phone" value="${p.contact_phone}" maxlength="60"></label>
+        <p class="small muted lock">The contact person and notes stay in the portal. Claude never sees them.</p>
+        ${contactPicker(p)}
         <label>Last contact <input type="date" data-field="last_contact" value="${isoDay(p.last_contact)}"></label>
         <label>Notes <textarea data-field="notes" rows="3" maxlength="5000">${p.notes}</textarea></label>` : ""}
     </div>

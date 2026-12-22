@@ -45,7 +45,7 @@ const sheet = (domain: string, angle = "Your Ramadan giving, at scale") => ({
 });
 
 async function wipe() {
-  await sql`truncate sp_task_marks, sp_updates, sp_prospects, sp_fact_sheets, sp_drafts, sp_companies, sp_events, sp_tokens, sp_exports, sp_rate, sp_oauth_codes, sp_oauth_clients, sp_users cascade`;
+  await sql`truncate sp_task_marks, sp_updates, sp_prospects, sp_people, sp_fact_sheets, sp_drafts, sp_companies, sp_events, sp_tokens, sp_exports, sp_rate, sp_oauth_codes, sp_oauth_clients, sp_users cascade`;
   for (const u of [admin, head, member, viewer]) {
     await sql`insert into sp_users (email, name, role) values (${u.email}, ${u.name}, ${u.role})`;
   }
@@ -243,11 +243,11 @@ Deno.test({ name: "Full flow: brief -> list -> fact sheet -> update, with approv
   assertEquals([p.stage, p.proposed_stage], ["approved", "in_discussion"]);
 
   // Portal: members edit contacts but not stage unless owner; owner accepts the suggestion.
-  assertEquals((await portal(member, "prospect_update", { id: p.id, contact_email: "sara@bm.com.eg" })).status, 200);
+  assertEquals((await portal(member, "person_save", { domain: "banquemisr.com", name: "Sara", email: "sara@bm.com.eg", prospect_id: p.id })).status, 200);
   assertEquals((await portal(member, "prospect_update", { id: p.id, accept_proposed: true })).status, 403);
   assertEquals((await portal(member, "prospect_update", { id: p.id, owner_email: member.email })).status, 200);
   assertEquals((await portal(member, "prospect_update", { id: p.id, accept_proposed: true })).status, 200);
-  const [after] = await sql`select stage, proposed_stage, contact_email from sp_prospects where id = ${p.id}`;
+  const [after] = await sql`select stage, proposed_stage from sp_prospects where id = ${p.id}`;
   assertEquals([after.stage, after.proposed_stage], ["in_discussion", null]);
   assertEquals((await portal(viewer, "prospect_update", { id: p.id, notes: "x" })).status, 403);
 
@@ -266,9 +266,11 @@ Deno.test({ name: "Full flow: brief -> list -> fact sheet -> update, with approv
 
   // Viewers see the pipeline without contacts; members see contacts.
   const vp = await portal(viewer, "pipeline", { event_slug: slug });
-  assert(!("contact_email" in vp.body.prospects[0]));
+  assert(!("people" in vp.body.prospects[0]) && !("person_id" in vp.body.prospects[0]) && !("notes" in vp.body.prospects[0]));
+  assert(!JSON.stringify(vp.body).includes("sara@bm.com.eg"));
   const mp = await portal(member, "pipeline", { event_slug: slug });
-  assert(mp.body.prospects.some((x: { contact_email: string }) => x.contact_email === "sara@bm.com.eg"));
+  const mrow = mp.body.prospects.find((x: { id: string }) => x.id === p.id);
+  assertEquals(mrow.people.find((x: { id: string }) => x.id === mrow.person_id).email, "sara@bm.com.eg");
   // Published contacts show on the row for everyone; the team's own contacts never reach Claude.
   const vrow = vp.body.prospects.find((x: { domain: string }) => x.domain === "banquemisr.com");
   assertEquals(vrow.public_contacts[0].value, "csr@banquemisr.com");
@@ -1203,7 +1205,7 @@ Deno.test({ name: "My work: to-dos, Done / Snooze / Undo, who added a company, m
   assertEquals((await portal(head, "prospect_add", { event_slug: slug, domain: "edita.com" })).status, 200);
   const ed = await row("edita.com");
   assertEquals([ed.added_by, ed.added_via], [head.email, "manual"]);
-  assertEquals(ed.missing.map((m: { key: string }) => m.key), ["fact_sheet", "angle", "why_fit"]); // no pitch yet: no deck
+  assertEquals(ed.missing.map((m: { key: string }) => m.key), ["fact_sheet", "angle", "why_fit", "contact"]); // no pitch yet: no deck
   assertEquals(ed.missing[0].command, `/fact-sheet edita.com for ${slug}`);
 
   // Viewer: progress only. Target from the brief.
@@ -1234,7 +1236,7 @@ Deno.test({ name: "My work: to-dos, Done / Snooze / Undo, who added a company, m
   assert(!(await tasks(head)).all.some((t) => t.key === research.key));
   await sql`update sp_events set pitch = '{"headline":"x"}' where slug = ${slug}`; // a deck is now missing too: back
   const back = (await tasks(head)).all.find((t) => t.key === research.key)!;
-  assertEquals(back.cause, "angle,deck,fact_sheet");
+  assertEquals(back.cause, "angle,contact,deck,fact_sheet");
   await sql`update sp_events set pitch = null where slug = ${slug}`;
 
   // Snooze: hidden for 3 days, then back.
@@ -1248,10 +1250,16 @@ Deno.test({ name: "My work: to-dos, Done / Snooze / Undo, who added a company, m
   // Follow-up for the owner after a quiet week; no contact details or notes in the reply.
   await sql`update sp_prospects set owner_email = ${member.email}, stage = 'contacted', last_contact = current_date - 8,
               contact_email = 'cfo@banquemisr.com', notes = 'secret note' where id = ${bm.id}`;
+  const [pp] = await sql`insert into sp_people (company_id, name, email, phone, notes, is_main)
+                         select company_id, 'Rania CFO', 'rania@banquemisr.com', '0100 999 8888', 'person note', true
+                         from sp_prospects where id = ${bm.id} returning id`;
+  await sql`update sp_prospects set person_id = ${pp.id} where id = ${bm.id}`;
   const m = await tasks(member);
   assert(m.all.some((t) => t.key === `follow_up:${bm.id}`), JSON.stringify(m.all));
   const text = JSON.stringify(await portal(member, "work", { scope: "team" }));
-  assert(!text.includes("cfo@banquemisr.com") && !text.includes("secret note"));
+  for (const secret of ["cfo@banquemisr.com", "secret note", "Rania CFO", "rania@banquemisr.com", "0100 999 8888", "person note"]) {
+    assert(!text.includes(secret), secret);
+  }
   assertEquals(m.counts.mine >= 1, true);
 
   // Money: owner or Head only, whole EGP, not negative; won amounts add up on the event.
@@ -1273,6 +1281,122 @@ Deno.test({ name: "My work: to-dos, Done / Snooze / Undo, who added a company, m
   const h2 = await tasks(head);
   assertEquals(h2.counts.approvals, 1);
   assert(h2.all.some((t) => t.rule === "approve"));
+}});
+
+Deno.test({ name: "People: old contacts copied once, add / pick / remove / Undo, roles, never reach Claude", ...opts, fn: async () => {
+  await wipe();
+  const token = await tokenFor(member);
+  const slug = "people-test";
+  await sql`insert into sp_events (slug, title) values (${slug}, 'People test')`;
+  const [event] = await sql`select id from sp_events where slug = ${slug}`;
+  const company = async (name: string, domain: string) =>
+    (await sql`insert into sp_companies (name, domain, approved) values (${name}, ${domain}, true) returning id`)[0].id;
+  const bm = await company("Banque Misr", "banquemisr.com");
+  const cib = await company("CIB", "cibeg.com");
+  const ed = await company("Edita", "edita.com.eg");
+  const addProspect = async (companyId: string, contact: [string, string, string], notes = "") =>
+    (await sql`insert into sp_prospects (event_id, company_id, contact_name, contact_email, contact_phone, notes)
+               values (${event.id}, ${companyId}, ${contact[0]}, ${contact[1]}, ${contact[2]}, ${notes}) returning id`)[0].id;
+  // Same company on three more events, typed differently each time.
+  const others = [];
+  for (const s of ["e2", "e3", "e4", "e5"]) {
+    others.push((await sql`insert into sp_events (slug, title) values (${s}, ${s}) returning id`)[0].id);
+  }
+  const p1 = await addProspect(bm, ["Mona Adel", "Mona@BM.com ", "0100 111 2222"], "private note");
+  const extra = async (eventId: string, companyId: string, contact: [string, string, string]) =>
+    (await sql`insert into sp_prospects (event_id, company_id, contact_name, contact_email, contact_phone)
+               values (${eventId}, ${companyId}, ${contact[0]}, ${contact[1]}, ${contact[2]}) returning id`)[0].id;
+  const p2 = await extra(others[0], bm, ["", "mona@bm.com", ""]);            // same email
+  const p3 = await extra(others[1], bm, ["M. Adel", "", "+20 100 111 2222"]); // phone digits differ (+20): new person
+  const p4 = await extra(others[2], bm, ["  mona   adel ", "", ""]);         // same name, spaced
+  const p5 = await addProspect(cib, ["", "", ""]);                           // nothing typed: skipped
+  const p6 = await addProspect(ed, ["Karim", "", ""]);
+
+  // Copy runs in the migration; run it again here on fresh rows, then once more (no change).
+  const [{ n }] = await sql`select sp_copy_contacts_to_people() as n`;
+  assertEquals(n, 5);
+  const [{ n: again }] = await sql`select sp_copy_contacts_to_people() as n`;
+  assertEquals(again, 0);
+  const people = await sql`select id, company_id, name, email, phone, is_main from sp_people order by created_at`;
+  assertEquals(people.length, 3);
+  const link = async (id: string) => (await sql`select person_id, notes from sp_prospects where id = ${id}`)[0];
+  const mona = (await link(p1)).person_id;
+  assertEquals((await link(p2)).person_id, mona);
+  assertEquals((await link(p4)).person_id, mona);
+  assert((await link(p3)).person_id !== mona);
+  assertEquals((await link(p5)).person_id, null);
+  assertEquals((await link(p1)).notes, "private note"); // notes stay on the event
+  const monaRow = people.find((x) => x.id === mona)!;
+  assertEquals([monaRow.name, monaRow.email, monaRow.is_main], ["Mona Adel", "Mona@BM.com", true]);
+  assertEquals(people.filter((x) => x.company_id === bm && x.is_main).length, 1);
+  assert(people.some((x) => x.company_id === ed && x.name === "Karim" && x.is_main));
+
+  // Roles: viewers can't add; members add and pick; only Heads remove; Undo puts back.
+  assertEquals((await portal(viewer, "person_save", { domain: "cibeg.com", name: "Hany" })).status, 403);
+  assertEquals((await portal(member, "person_save", { domain: "cibeg.com" })).status, 400);
+  assertEquals((await portal(member, "person_save", { domain: "cibeg.com", name: "Hany", email: "not-an-email" })).status, 400);
+  const add = await portal(member, "person_save", { domain: "cibeg.com", name: "Hany Fouad", role: "CSR lead", email: "hany@cib.com", phone: "0122 333 4444", prospect_id: p5 });
+  assertEquals(add.status, 200);
+  const hany = add.body.id;
+  assertEquals((await link(p5)).person_id, hany);
+  const [h] = await sql`select is_main, added_by from sp_people where id = ${hany}`;
+  assertEquals([h.is_main, h.added_by], [true, member.email]); // first at the company = main contact
+  // A person at another company can't be picked.
+  assertEquals((await portal(member, "prospect_update", { id: p5, person_id: mona })).status, 400);
+  assertEquals((await portal(member, "prospect_update", { id: p5, person_id: null })).status, 200);
+  assertEquals((await link(p5)).person_id, null);
+  assertEquals((await portal(member, "prospect_update", { id: p5, person_id: hany })).status, 200);
+  // Making someone else main moves the tag.
+  const second = await portal(member, "person_save", { domain: "cibeg.com", name: "Dina", is_main: true });
+  const mains = await sql`select id from sp_people where company_id = ${cib} and is_main and removed_at is null`;
+  assertEquals(mains.map((x) => x.id), [second.body.id]);
+  assertEquals((await portal(member, "person_save", { id: hany, name: "Hany F.", email: "hany@cib.com" })).status, 200);
+
+  assertEquals((await portal(member, "person_remove", { id: second.body.id })).status, 403);
+  assertEquals((await portal(head, "person_remove", { id: second.body.id })).status, 200);
+  assertEquals((await sql`select count(*)::int as n from sp_people where company_id = ${cib} and removed_at is null`)[0].n, 1);
+  assertEquals((await portal(head, "person_restore", { id: second.body.id })).status, 200);
+  // Removing the picked person shows "contact person" as missing again.
+  assertEquals((await portal(head, "person_remove", { id: hany })).status, 200);
+  let row = (await portal(member, "pipeline", { event_slug: slug })).body.prospects.find((x: { id: string }) => x.id === p5);
+  assert(row.missing.some((m: { key: string }) => m.key === "contact"));
+  await portal(head, "person_restore", { id: hany });
+  row = (await portal(member, "pipeline", { event_slug: slug })).body.prospects.find((x: { id: string }) => x.id === p5);
+  assert(!row.missing.some((m: { key: string }) => m.key === "contact"));
+
+  // prospect_update no longer writes the old contact fields (they're kept, unused).
+  assertEquals((await portal(member, "prospect_update", { id: p1, contact_email: "x@y.com", contact_name: "X" })).status, 200);
+  const [old] = await sql`select contact_name, contact_email from sp_prospects where id = ${p1}`;
+  assertEquals([old.contact_name, old.contact_email], ["Mona Adel", "Mona@BM.com "]);
+
+  // Companies list and company page: people for members, none for viewers.
+  const lib = await portal(member, "library", {});
+  const cibRow = lib.body.find((c: { domain: string }) => c.domain === "cibeg.com");
+  assertEquals([cibRow.people, cibRow.has_contact, cibRow.main_contact.name], [2, true, "Dina"]);
+  const vlib = await portal(viewer, "library", {});
+  assert(!JSON.stringify(vlib.body).includes("hany@cib.com"));
+  assertEquals(vlib.body.find((c: { domain: string }) => c.domain === "cibeg.com").has_contact, true);
+  const page = await portal(member, "company", { domain: "cibeg.com" });
+  assertEquals(page.body.people.length, 2);
+  assertEquals(page.body.events[0].person_name, "Hany F.");
+  const vpage = await portal(viewer, "company", { domain: "cibeg.com" });
+  assert(!("people" in vpage.body) && !JSON.stringify(vpage.body).includes("Hany"));
+
+  // PRIVACY: nothing Claude can call returns a person's details.
+  await sql`update sp_events set brief = ${sql.json(brief)} where id = ${event.id}`;
+  const secrets = ["hany@cib.com", "0122 333 4444", "Hany", "Mona@BM.com", "Mona Adel", "0100 111 2222", "Karim", "private note"];
+  const listed = await mcp(token, "tools/list");
+  const names = listed.body.result.tools.map((t: { name: string }) => t.name).filter((n: string) => /^(get|list|whoami)/.test(n));
+  for (const name of names) {
+    for (const args of [{}, { event_slug: slug }, { event_slug: slug, domain: "cibeg.com" }, { domain: "cibeg.com" }, { event_slug: slug, domain: "banquemisr.com" }]) {
+      const r = await mcp(token, "tools/call", { name, arguments: args });
+      const text = JSON.stringify(r.body ?? r.text);
+      for (const secret of secrets) assert(!text.includes(secret), `${name} ${JSON.stringify(args)} leaked ${secret}`);
+    }
+  }
+  const tabs = await loadMirror(sql);
+  for (const secret of secrets) assert(!JSON.stringify(tabs).includes(secret), `Sheet mirror leaked ${secret}`);
+  void p6;
 }});
 
 Deno.test("buildMirror only has whitelisted columns", () => {

@@ -104,6 +104,11 @@ async function seed() {
   await handle(sql, head, "prospect_update", { id: ids["cibeg.com"], owner_email: member.email, stage: "contacted", last_contact: "2026-12-01" });
   await handle(sql, head, "prospect_update", { id: ids["edita.com.eg"], owner_email: head.email, stage: "won" });
   await handle(sql, head, "prospect_remove", { id: ids["orascom.com"], reason: "Not a fit this year" });
+  // People at the companies (typed by the team; dev data only).
+  await handle(sql, member, "person_save", { domain: "banquemisr.com", name: "Sara Nabil", role: "CSR manager", email: "sara@example.com", phone: "0100 000 0001", prospect_id: ids["banquemisr.com"] });
+  await handle(sql, member, "person_save", { domain: "banquemisr.com", name: "Omar Fathy", role: "Marketing", email: "omar@example.com" });
+  await handle(sql, member, "person_save", { domain: "cibeg.com", name: "Hany Fouad", role: "CSR lead", phone: "0122 000 0002", prospect_id: ids["cibeg.com"] });
+  await handle(sql, head, "prospect_update", { id: ids["edita.com.eg"], amount_egp: 150000 });
   const up = await mcpTool(member, "save_update", { event_slug: slug, domain: "banquemisr.com", update: {
     summary: "Met the CSR team. They like the packs idea and want numbers.", next_step: "Send the deck with last year's photos", next_step_date: "2026-12-20",
     proposed_stage: "deck_sent", discussion: { sponsor_priorities: ["Visible impact"], objections: [], asks: ["Logo on the bags"] },

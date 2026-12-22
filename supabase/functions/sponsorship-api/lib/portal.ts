@@ -17,6 +17,7 @@ import { eventBySlug, listEvents } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
 import { missingParts } from "./todos.ts";
 import { markTask, prospectFacts, work } from "./work.ts";
+import { peopleAt, PersonInput, pickPerson, removePerson, restorePerson, savePerson } from "./people.ts";
 
 export type PortalEnv = { googleClientId: string; sessionSecret: string };
 
@@ -180,7 +181,11 @@ export async function handle(
                  order by s.verified_at desc limit 1) as public_contacts,
                exists(select 1 from sp_drafts d where d.event_id = p.event_id and d.company_id = c.id
                         and d.kind = 'personalized_deck' and d.status = 'awaiting_approval') as deck_pending,
-               ${showContacts ? sql`p.contact_name, p.contact_email, p.contact_phone, p.notes,` : sql``}
+               exists(select 1 from sp_people pp where pp.id = p.person_id and pp.removed_at is null) as has_contact,
+               ${showContacts ? sql`p.notes, p.person_id,
+                 (select coalesce(json_agg(json_build_object('id', pp.id, 'name', pp.name, 'role', pp.role, 'email', pp.email,
+                          'phone', pp.phone, 'is_main', pp.is_main) order by pp.is_main desc, pp.created_at), '[]'::json)
+                    from sp_people pp where pp.company_id = c.id and pp.removed_at is null) as people,` : sql``}
                (select coalesce(json_agg(u order by u.created_at desc), '[]'::json) from (
                   select summary, next_step, next_step_date, proposed_stage, author_email, created_at, happened_on, details
                   from sp_updates x where x.prospect_id = p.id order by happened_on desc, created_at desc limit 10) u) as updates
@@ -240,17 +245,45 @@ export async function handle(
       return await makeDeck(sql, caller, input.id, input.again);
     }
 
+    /* ----- People at a company (typed by the team; never sent to Claude) ----- */
+    case "person_save":
+      return await savePerson(sql, caller, parse(PersonInput, body));
+    case "person_remove":
+      return await removePerson(sql, caller, parse(z.object({ id: Id }), body).id);
+    case "person_restore":
+      return await restorePerson(sql, caller, parse(z.object({ id: Id }), body).id);
+
     /* ----- Library ----- */
     case "library": {
       const input = parse(z.object({ include_archived: z.boolean().default(false) }), body);
-      return await sql`
+      const showPeople = atLeast(caller, "member");
+      const rows = await sql`
         select c.name, c.domain, c.sector, c.previously_sponsored, c.archived,
-               f.verified_at, f.verified_by, (f.stale_after < now()) as stale
+               f.verified_at, f.verified_by, (f.stale_after < now()) as stale,
+               ev.events, ev.won, ev.lost, ev.given_egp, ev.last_talked,
+               exists(select 1 from sp_people pp where pp.company_id = c.id and pp.removed_at is null) as has_contact,
+               ${showPeople ? sql`
+               (select count(*)::int from sp_people pp where pp.company_id = c.id and pp.removed_at is null) as people,
+               (select json_build_object('name', pp.name, 'role', pp.role, 'email', pp.email, 'phone', pp.phone)
+                  from sp_people pp where pp.company_id = c.id and pp.removed_at is null
+                  order by pp.is_main desc, pp.created_at limit 1) as main_contact,
+               (select coalesce(string_agg(pp.name || ' ' || pp.role, ' '), '')
+                  from sp_people pp where pp.company_id = c.id and pp.removed_at is null) as people_text,` : sql``}
+               c.created_at
         from sp_companies c
         left join lateral (select verified_at, verified_by, stale_after from sp_fact_sheets s
                            where s.company_id = c.id order by verified_at desc limit 1) f on true
+        left join lateral (
+          select count(*) filter (where p.removed_at is null)::int as events,
+                 count(*) filter (where p.removed_at is null and p.stage = 'won')::int as won,
+                 count(*) filter (where p.removed_at is null and p.stage = 'lost')::int as lost,
+                 coalesce(sum(p.amount_egp) filter (where p.removed_at is null and p.stage = 'won'), 0) as given_egp,
+                 max(greatest(p.last_contact, (select max(u.happened_on) from sp_updates u where u.prospect_id = p.id))) as last_talked
+          from sp_prospects p where p.company_id = c.id) ev on true
         where c.approved and (${input.include_archived} or not c.archived)
         order by c.name`;
+      for (const r of rows) r.given_egp = Number(r.given_egp);
+      return rows;
     }
     case "company": {
       const input = parse(z.object({ domain: z.string() }), body);
@@ -260,10 +293,17 @@ export async function handle(
       const sheets = await sql`
         select id, sheet, verified_by, verified_at, stale_after from sp_fact_sheets
         where company_id = ${company.id} order by verified_at desc limit 10`;
+      const showPeople = atLeast(caller, "member");
       const events = await sql`
-        select e.slug, e.title, p.stage, p.angle, p.removed_at from sp_prospects p join sp_events e on e.id = p.event_id
+        select e.slug, e.title, e.archived as event_archived, p.id, p.stage, p.angle, p.removed_at, p.owner_email,
+               p.amount_egp, p.in_kind_note, p.last_contact,
+               ${showPeople ? sql`(select nullif(coalesce(nullif(pp.name, ''), pp.email, pp.phone), '') from sp_people pp
+                  where pp.id = p.person_id and pp.removed_at is null) as person_name,` : sql``}
+               (select max(u.happened_on) from sp_updates u where u.prospect_id = p.id) as last_update
+        from sp_prospects p join sp_events e on e.id = p.event_id
         where p.company_id = ${company.id} order by e.created_at desc`;
-      return { company, sheets, events };
+      for (const e of events) e.amount_egp = e.amount_egp === null ? null : Number(e.amount_egp);
+      return { company, sheets, events, ...(showPeople ? { people: await peopleAt(sql, company.id) } : {}) };
     }
     case "company_update": {
       requireRole(caller, "head", "change the library");
@@ -433,9 +473,8 @@ async function updateProspect(sql: Sql, caller: Caller, body: Row) {
     accept_proposed: z.boolean().optional(),
     dismiss_proposed: z.boolean().optional(),
     owner_email: z.string().trim().max(200).nullable().optional(),
-    contact_name: z.string().trim().max(200).optional(),
-    contact_email: z.string().trim().max(200).optional(),
-    contact_phone: z.string().trim().max(60).optional(),
+    // The person the team talks to for this event (a person at the company, or null).
+    person_id: Id.nullable().optional(),
     notes: z.string().max(5000).optional(),
     last_contact: OptionalDate,
     amount_egp: z.number().int().nonnegative().max(999_999_999_999).nullable().optional(),
@@ -489,13 +528,11 @@ async function updateProspect(sql: Sql, caller: Caller, body: Row) {
         amount_egp = ${input.amount_egp === undefined ? p.amount_egp : input.amount_egp},
         in_kind_note = ${input.in_kind_note ?? p.in_kind_note},
         why_fit = ${input.why_fit ?? p.why_fit},
-        contact_name = ${input.contact_name ?? p.contact_name},
-        contact_email = ${input.contact_email ?? p.contact_email},
-        contact_phone = ${input.contact_phone ?? p.contact_phone},
         notes = ${input.notes ?? p.notes},
         last_contact = ${input.last_contact === undefined ? p.last_contact : input.last_contact},
         updated_at = now()
       where id = ${p.id}`;
+    if (input.person_id !== undefined) await pickPerson(tx, p.id, input.person_id);
     return { saved: true };
   });
 }

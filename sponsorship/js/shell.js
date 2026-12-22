@@ -4,7 +4,7 @@ import { viewEvents } from "./pages/events.js";
 import { applyPipelineFilter, pipeline, viewEvent } from "./pages/event.js";
 import { viewProspect } from "./pages/prospect.js";
 import { viewWork } from "./pages/work.js";
-import { viewLibrary } from "./pages/library.js";
+import { applyLibFilter, viewLibrary } from "./pages/library.js";
 import { viewCompany } from "./pages/company.js";
 import { viewSetup } from "./pages/setup.js";
 import { viewTeam } from "./pages/team.js";
@@ -178,6 +178,7 @@ export function afterRender() {
   const search = document.getElementById("pipe-search");
   if (search) search.value = filters.pipeQ ?? "";
   if (document.getElementById("pipe-rows")) applyPipelineFilter();
+  if (document.getElementById("lib-rows")) applyLibFilter();
   if (document.getElementById("draft-list")) applyDraftFilter();
 }
 /* ---------- "Allow Claude?" (the Claude app connecting; see oauth.ts on the server) ---------- */
