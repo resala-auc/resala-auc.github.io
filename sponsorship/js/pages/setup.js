@@ -1,4 +1,4 @@
-import { API, SKILLS, call, day, flash, html, render } from "../core.js";
+import { API, SKILLS, call, day, flash, html, pageHead, render } from "../core.js";
 
 /* ---------- Connect Claude ---------- */
 export let newToken = null;
@@ -6,6 +6,7 @@ export async function viewSetup() {
   const tokens = await call("tokens");
   const fresh = newToken; newToken = null;
   return html`
+    ${pageHead("Connect Claude")}
     <div class="card">
       <h2>New here? Let Claude set it up</h2>
       <p>Download the <a href="CLAUDE-SETUP.md" download>setup guide</a>, attach it in a Claude chat and say “help me set this up”. Claude walks you through everything below, one step at a time.</p>

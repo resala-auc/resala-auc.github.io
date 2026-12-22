@@ -34,13 +34,20 @@ export class Safe { constructor(s) { this.s = s; } toString() { return this.s; }
 export const esc = (v) => String(v ?? "").replace(/[&<>"'`]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" }[c]));
 export const part = (v) => v instanceof Safe ? v.s : Array.isArray(v) ? v.map(part).join("") : v == null || v === false ? "" : esc(v);
 export const html = (strings, ...values) => new Safe(strings.reduce((out, s, i) => out + part(values[i - 1]) + s));
+// Page title row: one h1 per page (serif), an optional gold "needs you" badge,
+// a muted line under it and buttons on the right.
+export const pageHead = (title, { badge = "", sub = "", actions = "" } = {}) => html`
+  <header class="page-head">
+    <div class="page-head-text"><h1 dir="auto">${title}${badge ? html` <span class="badge">${badge}</span>` : ""}</h1>${sub ? html`<p class="page-sub">${sub}</p>` : ""}</div>
+    ${actions ? html`<div class="page-actions">${actions}</div>` : ""}
+  </header>`;
 export const safeUrl = (u) => { try { const x = new URL(String(u)); return x.protocol === "https:" || x.protocol === "http:" ? x.href : ""; } catch { return ""; } };
 export const link = (u, text) => { const href = safeUrl(u); return href ? html`<a class="src" href="${href}" target="_blank" rel="noopener noreferrer">${text ?? href}</a>` : html`<span class="src">${u}</span>`; };
 export const day = (v) => { if (!v) return ""; const d = new Date(v); return isNaN(d) ? "" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); };
 export const isoDay = (v) => v ? new Date(v).toISOString().slice(0, 10) : "";
 
 /* ---------- Shared state (changed from several pages) ---------- */
-export const S = { session: null, me: null, inboxCount: null, openAfterRender: null };
+export const S = { session: null, me: null, inboxCount: null, workCount: undefined, openAfterRender: null };
 /* ---------- Session ---------- */
 try { S.session = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? "null"); } catch {}
 if (!S.session || S.session.expiresAt < Date.now() + 60_000) S.session = null;

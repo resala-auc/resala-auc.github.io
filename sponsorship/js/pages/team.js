@@ -1,12 +1,12 @@
-import { Safe, call, flash, html, render } from "../core.js";
+import { Safe, call, flash, html, pageHead, render } from "../core.js";
 
 /* ---------- Team (President) ---------- */
 export async function viewTeam() {
   const users = await call("users");
   const roleOpts = (cur) => ["admin", "head", "member", "viewer"].map((r) => html`<option ${r === cur ? new Safe("selected") : ""}>${r}</option>`);
   return html`
+    ${pageHead("Team")}
     <div class="card">
-      <h2>Team</h2>
       <p><strong>head</strong> approves drafts and manages the pipeline · <strong>member</strong> runs Claude and edits prospects · <strong>viewer</strong> reads only, no contact details · <strong>admin</strong> has full access: edits any approved data, adds companies, manages the team. Give admin to anyone who needs it.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Person</th><th>Role</th><th>Active</th><th>Claude connections</th><th></th></tr></thead>

@@ -1,4 +1,4 @@
-import { STAGE_LABEL, Safe, call, can, day, flash, html, render } from "../core.js";
+import { STAGE_LABEL, Safe, call, can, day, flash, html, pageHead, render } from "../core.js";
 import { claims, reach } from "../content.js";
 import { editButton } from "../edit.js";
 
@@ -6,10 +6,8 @@ export async function viewCompany(domain) {
   const { company, sheets, events } = await call("company", { domain });
   const s = sheets[0];
   return html`
+    ${pageHead(company.name, { sub: `${company.domain} · ${company.sector}${company.previously_sponsored ? " · sponsored us before" : ""}` })}
     <div class="card">
-      <p class="section-head"><a href="#library">← All companies</a></p>
-      <h2>${company.name}</h2>
-      <p class="muted">${company.domain} · ${company.sector}${company.previously_sponsored ? " · sponsored us before" : ""}</p>
       ${events.length ? html`<div class="in-events"><strong>In events</strong>${events.map((e) => html`<a class="fchip" href="#event/${encodeURIComponent(e.slug)}/${encodeURIComponent(company.domain)}">${e.title} · ${e.removed_at ? "removed" : STAGE_LABEL[e.stage]}</a>`)}</div>` : ""}
       ${can("admin") ? html`<details class="small settings"><summary>Edit name and sector</summary>
         <div class="grid-form" data-company-edit="${company.domain}">

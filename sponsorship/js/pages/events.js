@@ -1,11 +1,11 @@
-import { call, day, html } from "../core.js";
+import { call, day, html, pageHead } from "../core.js";
 
 /* ---------- Events and pipeline ---------- */
 export async function viewEvents() {
   const events = await call("events");
   return html`
+    ${pageHead("Events")}
     <div class="card">
-      <h2>Events</h2>
       ${events.length ? html`<div class="table-wrap"><table class="events">
         <thead><tr><th>Event</th><th class="num">Companies</th><th class="num">Decks</th><th class="num">Won</th><th class="num">To approve</th></tr></thead>
         <tbody>${events.map((e) => html`<tr>

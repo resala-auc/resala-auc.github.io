@@ -1,82 +1,177 @@
 import { API, RANK, S, Safe, app, call, can, filters, flash, html, part, render, saveSession, set } from "./core.js";
 import { applyDraftFilter, viewInbox } from "./pages/inbox.js";
 import { viewEvents } from "./pages/events.js";
-import { applyPipelineFilter, viewEvent } from "./pages/event.js";
+import { applyPipelineFilter, pipeline, viewEvent } from "./pages/event.js";
+import { viewProspect } from "./pages/prospect.js";
+import { viewWork } from "./pages/work.js";
 import { viewLibrary } from "./pages/library.js";
 import { viewCompany } from "./pages/company.js";
 import { viewSetup } from "./pages/setup.js";
 import { viewTeam } from "./pages/team.js";
 
-// The slim bar at the top: who is signed in, and Sign out. The big banner is
-// only for the sign-in page.
+/* ---------- App shell: sidebar (desktop), icon rail (tablet), bottom bar (phone) ---------- */
+// Line icons, 1.8px stroke (DESIGN.md: no emoji in the interface).
+const ICON = {
+  home: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/>',
+  check: '<path d="M4 12.5l5 5L20 6.5"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  building: '<path d="M5 20.5V5a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 15 5v15.5M15 9.5h3.5A1.5 1.5 0 0 1 20 11v9.5M3 20.5h18M8.5 7.5h3M8.5 11h3M8.5 14.5h3"/>',
+  plug: '<path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0V8zM12 17v4"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .7 3.2 2.4 3.5 5.2"/>',
+  more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+  out: '<path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 16.5L14.5 12 10 7.5M14.5 12H4"/>',
+};
+const icon = (name) => new Safe(`<svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`);
+
+const MAIN_NAV = [
+  { hash: "work", label: "My work", icon: "home" },
+  { hash: "inbox", label: "Approvals", icon: "check" },
+  { hash: "events", label: "Events", icon: "calendar" },
+  { hash: "library", label: "Companies", icon: "building" },
+];
+const SETTINGS_NAV = [
+  { hash: "setup", label: "Connect Claude", icon: "plug" },
+  { hash: "team", label: "Team", icon: "users", role: "admin" },
+];
+const allowed = (item) => !item.role || can(item.role);
+// Gold means "this needs you": only Heads get the Approvals count, because only they can approve.
+// My work: what's due today or overdue for you.
+const badgeFor = (hash) => (hash === "inbox" && can("head") && S.inboxCount ? S.inboxCount
+  : hash === "work" && can("member") && S.workCount ? S.workCount : 0);
+let activeTab = null;
+
+function navLink(item, cls) {
+  const n = badgeFor(item.hash);
+  return html`<a class="${cls}" href="#${item.hash}" data-nav="${item.hash}" title="${item.label}" ${activeTab === item.hash ? new Safe('aria-current="page"') : ""}>
+    ${icon(item.icon)}<span class="nav-label">${item.label}</span>${n ? html`<span class="badge" aria-label="${n} waiting">${n}</span>` : ""}</a>`;
+}
+
+function drawNav() {
+  const side = document.getElementById("side");
+  const bottom = document.getElementById("bottombar");
+  if (!side || !bottom) return;
+  if (!S.me) { set(side, ""); set(bottom, ""); return; }
+  set(side, html`
+    <a class="side-brand" href="#" title="Resala Sponsorship"><img src="assets/logo-bird-white.png" alt="" width="36" height="28"><span class="nav-label">Resala <b>Sponsorship</b></span></a>
+    ${MAIN_NAV.filter(allowed).map((i) => navLink(i, "side-link"))}
+    <p class="side-group nav-label">Settings</p>
+    ${SETTINGS_NAV.filter(allowed).map((i) => navLink(i, "side-link"))}
+    <div class="side-me">
+      <span class="nav-label"><b dir="auto">${S.me.name || S.me.email}</b><span class="role">${S.me.role}</span></span>
+      <button type="button" class="side-link side-signout" data-signout title="Sign out">${icon("out")}<span class="nav-label">Sign out</span></button>
+    </div>`);
+  const moreOn = SETTINGS_NAV.some((i) => i.hash === activeTab);
+  set(bottom, html`
+    ${MAIN_NAV.filter(allowed).map((i) => navLink(i, "bottom-link"))}
+    <button type="button" class="bottom-link" data-action="more-menu" aria-haspopup="true" aria-expanded="false" aria-controls="more-menu" ${moreOn ? new Safe('aria-current="page"') : ""}>${icon("more")}<span class="nav-label">More</span></button>
+    <div class="more-menu" id="more-menu" hidden>
+      ${SETTINGS_NAV.filter(allowed).map((i) => navLink(i, "more-link"))}
+      <p class="more-me"><b dir="auto">${S.me.name || S.me.email}</b> <span class="role">${S.me.role}</span></p>
+      <button type="button" class="more-link" data-signout>${icon("out")}<span class="nav-label">Sign out</span></button>
+    </div>`);
+}
+
+// Who is signed in decides the layout: sign-in page (no shell) or the app shell.
 export function setHeader() {
   document.body.classList.toggle("signed-in", Boolean(S.me));
-  const who = document.getElementById("who");
-  if (!who) return;
-  set(who, S.me ? html`<span class="who-name">${S.me.name || S.me.email} <span class="who-role">${S.me.role}</span></span>
-    <button type="button" class="btn-link" id="signout">Sign out</button>` : "");
+  drawNav();
 }
 document.addEventListener("click", (event) => {
-  if (event.target.id !== "signout") return;
+  if (!event.target.closest?.("[data-signout]")) return;
   saveSession(null); S.me = null; S.inboxCount = null; window.google?.accounts?.id?.disableAutoSelect?.(); render();
 });
+const closeMore = () => {
+  const menu = document.getElementById("more-menu");
+  if (menu) menu.hidden = true;
+  document.querySelector('[data-action="more-menu"]')?.setAttribute("aria-expanded", "false");
+};
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMore(); });
+// The bottom bar sits outside #app, so its "More" button has its own listener.
+document.addEventListener("click", (event) => {
+  const menu = document.getElementById("more-menu");
+  const toggle = event.target.closest?.('[data-action="more-menu"]');
+  if (toggle && menu) {
+    menu.hidden = !menu.hidden;
+    toggle.setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) menu.querySelector("a, button")?.focus();
+    return;
+  }
+  if (!menu || menu.hidden) return;
+  if (event.target.closest?.(".more-link") || !event.target.closest?.("#bottombar")) closeMore();
+});
+
+// Breadcrumbs in the top bar: section, then the page's own title (the h1).
+const SECTION = { work: "My work", inbox: "Approvals", events: "Events", event: "Events", library: "Companies", company: "Companies", setup: "Connect Claude", team: "Team" };
+function drawCrumbs(view) {
+  const crumbs = document.getElementById("crumbs");
+  if (!crumbs) return;
+  const tab = tabOf(view);
+  const title = app.querySelector(".page-head h1")?.firstChild?.textContent?.trim();
+  const deep = view === "event" || view === "company";
+  const sep = html`<span class="crumb-sep" aria-hidden="true">/</span>`;
+  // A company on an event: Events / <event> / <company>.
+  const evCrumb = view === "event" && location.hash.split("/").length > 2 && pipeline?.event
+    ? html`<a href="#event/${encodeURIComponent(pipeline.event.slug)}" dir="auto">${pipeline.event.title}</a>${sep}` : "";
+  set(crumbs, deep
+    ? html`<a href="#${tab}">${SECTION[view]}</a>${sep}${evCrumb}<b aria-current="page" dir="auto">${title || "…"}</b>`
+    : html`<b aria-current="page">${SECTION[view] ?? ""}</b>`);
+  document.title = `${deep && title ? title : SECTION[view] ?? "Sponsorship"} | Resala Sponsorship`;
+}
 
 export function shell(active, body) {
-  const tab = (hash, label, extra = "") => html`<a href="#${hash}" ${active === hash ? new Safe('aria-current="page"') : ""}>${label}${extra}</a>`;
-  return html`
-    <nav class="tabs" aria-label="Sections">
-      ${tab("inbox", "Approvals", S.inboxCount ? html`<span class="count" aria-label="${S.inboxCount} waiting">${S.inboxCount}</span>` : "")}
-      ${tab("events", "Events")}
-      ${tab("library", "Companies")}
-      ${tab("setup", "Connect Claude")}
-      ${can("admin") ? tab("team", "Team") : ""}
-    </nav>
-    ${body}`;
+  if (active !== activeTab) { activeTab = active; drawNav(); }
+  return body;
 }
 
 export let lastHash = null;
-export const homeView = () => (can("head") ? "inbox" : "events");
+export const homeView = () => "work";
+const tabOf = (v) => v === "event" ? "events" : v === "company" ? "library" : v;
 
 export async function renderPage() {
   if (!S.session || !S.me) {
     if (S.session && !S.me) {
       try { S.me = await call("me"); } catch { return; }
-    } else { setHeader(); return renderSignIn(); }
+    } else { setHeader(); delete app.dataset.rendered; return renderSignIn(); }
   }
   setHeader();
   if (connectRequest) return renderConnect();
-  const [view, ...rest] = (location.hash.slice(1) || homeView()).split("/");
+  closeMore();
+  const [rawView, ...rest] = (location.hash.slice(1) || homeView()).split("/");
+  const views = { work: viewWork, inbox: viewInbox, events: viewEvents, event: (slug, domain) => (domain ? viewProspect(slug, domain) : viewEvent(slug)), library: viewLibrary, company: viewCompany, setup: viewSetup, team: viewTeam };
+  const view = views[rawView] ? rawView : homeView();
   const arg = rest.map(decodeURIComponent);
-  const tabOf = (v) => v === "event" ? "events" : v === "company" ? "library" : v;
   // Redrawing the same page (after a save): keep open companies and the scroll place.
-  const same = location.hash === lastHash && app.querySelector("nav.tabs");
-  const keepOpen = same ? [...app.querySelectorAll("details.prospect[open]")].map((d) => d.dataset.prospect) : [];
+  const same = location.hash === lastHash && app.dataset.rendered === "1";
+  const keepOpen = same ? [...app.querySelectorAll("details[data-keep][open]")].map((d) => d.dataset.keep) : [];
   const keepScroll = same ? window.scrollY : null;
   lastHash = location.hash;
-  if (!same) set(app, shell(tabOf(view), html`<div class="card"><p class="muted">Loading…</p></div>`));
+  if (!same) { set(app, shell(tabOf(view), html`<div class="card loading" aria-busy="true"><p class="muted">Loading…</p></div>`)); drawCrumbs(view); }
   try {
-    const views = { inbox: viewInbox, events: viewEvents, event: viewEvent, library: viewLibrary, company: viewCompany, setup: viewSetup, team: viewTeam };
-    if (S.inboxCount === null && view !== "inbox") {
+    if (S.inboxCount === null && view !== "inbox" && view !== "work") {
       call("inbox").then((rows) => { S.inboxCount = rows.length; refreshTabs(); }).catch(() => {});
     }
-    const body = await (views[view] ?? views[homeView()])(...arg);
+    if (S.workCount === undefined && view !== "work" && can("member")) {
+      S.workCount = 0;
+      call("work", { scope: "mine" }).then((w) => { S.workCount = w.counts.mine; refreshTabs(); }).catch(() => {});
+    }
+    const body = await views[view](...arg);
     set(app, shell(tabOf(view), body));
-    for (const id of keepOpen) { const d = app.querySelector(`details.prospect[data-prospect="${CSS.escape(id)}"]`); if (d) d.open = true; }
+    app.dataset.rendered = "1";
+    drawCrumbs(view);
+    refreshTabs();
+    for (const id of keepOpen) { const d = app.querySelector(`details[data-keep="${CSS.escape(id)}"]`); if (d) d.open = true; }
     afterRender();
     if (keepScroll !== null) window.scrollTo(0, keepScroll);
+    else if (!same) window.scrollTo(0, 0);
   } catch (error) {
-    set(app, shell(tabOf(view), html`<div class="card"><p class="err-msg">${error.message}</p></div>`));
+    set(app, shell(tabOf(view), html`<div class="card" role="alert"><p class="err-msg">${error.message}</p></div>`));
+    delete app.dataset.rendered;
   }
 }
 window.addEventListener("hashchange", () => render());
 
 // Updates the Approvals count without redrawing the page.
-export function refreshTabs() {
-  const tab = app.querySelector('nav.tabs a[href="#inbox"]');
-  if (!tab) return;
-  tab.querySelector(".count")?.remove();
-  if (S.inboxCount) tab.insertAdjacentHTML("beforeend", part(html`<span class="count" aria-label="${S.inboxCount} waiting">${S.inboxCount}</span>`));
-}
+export function refreshTabs() { drawNav(); }
 
 // Runs once a page is on screen: restores filters, opens a linked company.
 export function afterRender() {
@@ -84,11 +179,6 @@ export function afterRender() {
   if (search) search.value = filters.pipeQ ?? "";
   if (document.getElementById("pipe-rows")) applyPipelineFilter();
   if (document.getElementById("draft-list")) applyDraftFilter();
-  if (S.openAfterRender) {
-    const row = app.querySelector(`[data-domain="${CSS.escape(S.openAfterRender)}"]`);
-    S.openAfterRender = null;
-    if (row) { row.open = true; row.scrollIntoView({ block: "start" }); }
-  }
 }
 /* ---------- "Allow Claude?" (the Claude app connecting; see oauth.ts on the server) ---------- */
 // The server signs the request (10 minutes, can't be altered); the portal just

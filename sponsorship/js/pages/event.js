@@ -1,8 +1,10 @@
-import { DECK_LABEL, DECK_STATES, INTERESTS, INTEREST_CHIP, INTEREST_LABEL, KIND_LABEL, S, STAGES, STAGE_LABEL, Safe, afterChange, app, call, can, day, esc, filters, flash, html, isoDay, ownerName, render, safeUrl, set, shortDay } from "../core.js";
+import { DECK_LABEL, DECK_STATES, INTERESTS, INTEREST_CHIP, INTEREST_LABEL, KIND_LABEL, S, STAGES, STAGE_LABEL, Safe, afterChange, app, call, can, day, esc, filters, flash, html, isoDay, ownerName, pageHead, render, safeUrl, set, shortDay } from "../core.js";
 import { deckBody, discussion, packagesBody, pitchBody, reach, themeLine } from "../content.js";
 import { editButton } from "../edit.js";
+import { moneyLine, stageBar, taskRow } from "./work.js";
 
 export let pipeline = null;
+export const setPipeline = (p) => { pipeline = p; };
 // Where each event is up to, as steps. A missing step says what to ask Claude.
 export function eventSteps(event, prospects) {
   const n = prospects.length;
@@ -37,72 +39,104 @@ export function stepPanel(key, event) {
   return "";
 }
 
-export async function viewEvent(slug, openDomain) {
+export async function viewEvent(slug) {
   if (pipeline?.event?.slug !== slug) { filters.pipe = "all"; filters.pipeQ = ""; }
-  pipeline = await call("pipeline", { event_slug: slug });
-  if (openDomain) S.openAfterRender = openDomain;
+  const [data, work, library] = await Promise.all([
+    call("pipeline", { event_slug: slug }),
+    can("member") ? call("work", { scope: "team" }).catch(() => null) : null,
+    can("head") ? call("library", { include_archived: false }) : [],
+  ]);
+  pipeline = data;
   const { event, prospects } = pipeline;
   const active = prospects.filter((p) => !p.removed_at);
+  const removed = prospects.length - active.length;
   const steps = eventSteps(event, active);
-  const library = can("head") ? await call("library", { include_archived: false }) : [];
   const onEvent = new Set(active.map((p) => p.domain));
   const next = steps.find((s) => !s.done && s.next);
+  const stages = Object.fromEntries(STAGES.map((st) => [st, active.filter((p) => p.stage === st).length]));
+  const money = { target_egp: event.brief?.ask?.money_egp ?? null, raised_egp: active.filter((p) => p.stage === "won").reduce((n, p) => n + (p.amount_egp ?? 0), 0) };
+  const tasks = work ? Object.values(work.groups).flat().filter((t) => t.event_slug === slug) : [];
+  const panels = steps.filter((s) => s.panel);
+  const chip = (value, label, n) => html`<button type="button" class="fchip" data-action="pipe-chip" data-value="${value}" aria-pressed="${filters.pipe === value}">${label} <span class="muted">${n}</span></button>`;
   return html`
-    <div class="card">
-      <p class="section-head"><a href="#events">← All events</a></p>
-      <h2>${event.title}</h2>
-      <p class="muted small">${event.event_date ? day(event.event_date) : "No date yet"} · <span class="chip">${event.status}</span>${event.archived ? html` <span class="chip">archived</span>` : ""}</p>
-      <ol class="flow" aria-label="Where this event is up to">
-        ${steps.map((s) => html`<li class="${s.done ? "done" : ""}">
-          ${s.panel || s.filter
-            ? html`<button type="button" class="flow-step" data-action="${s.panel ? "step-panel" : "step-filter"}" data-key="${s.key}" data-value="${s.filter ?? ""}" ${s.panel ? new Safe('aria-expanded="false"') : ""}>`
-            : html`<span class="flow-step">`}
-            <span class="flow-label">${s.done ? "✓ " : ""}${s.label}</span><span class="flow-value">${s.value}</span>
-          ${s.panel || s.filter ? new Safe("</button>") : new Safe("</span>")}
-        </li>`)}
-      </ol>
-      ${next ? html`<p class="next-step"><strong>Next:</strong> ${next.next}</p>` : ""}
-      ${can("admin") ? html`<p class="edit-bar small"><span class="muted">Edit:</span>
-        ${[["event_brief", "Brief"], ["sponsorship_packages", "Packages"], ["general_pitch", "General pitch"]].map(([kind, label]) => editButton({ kind, event_slug: event.slug }, `${label}: ${event.title}`, label))}</p>` : ""}
-      ${steps.filter((s) => s.panel).map((s) => html`<div class="step-panel" data-panel="${s.key}" hidden>
-        <h3>${s.key === "brief" ? "Approved brief" : s.key === "packages" ? "Approved packages" : "Approved general pitch"}</h3>${stepPanel(s.key, event)}</div>`)}
-      ${can("head") ? html`
-        <details class="small settings"><summary>Event settings</summary>
-          <div class="grid-form" data-event="${event.slug}">
-            <label>Status <select data-field="status">${["planning", "active", "done"].map((s) => html`<option ${s === event.status ? new Safe("selected") : ""}>${s}</option>`)}</select></label>
-            <label>Date <input type="date" data-field="event_date" value="${isoDay(event.event_date)}"></label>
-            <label class="inline" style="align-self:end"><input type="checkbox" data-field="archived" ${event.archived ? new Safe("checked") : ""}> Archive this event</label>
-            <div style="align-self:end"><button type="button" class="btn btn-ghost" data-action="save-event">Save</button> <span data-msg></span></div>
-          </div>
-        </details>` : ""}
+    ${pageHead(event.title, {
+      sub: html`${event.event_date ? day(event.event_date) : "No date yet"} · <span class="chip">${event.status}</span>${event.archived ? html` <span class="chip">archived</span>` : ""}`,
+      actions: panels.map((s) => html`<button type="button" class="btn btn-secondary" data-action="step-panel" data-key="${s.key}" aria-expanded="false">${s.key === "brief" ? "Brief" : s.key === "packages" ? "Packages" : "Pitch"}</button>`),
+    })}
+    ${panels.map((s) => html`<div class="panel step-panel" data-panel="${s.key}" hidden><div class="panel-body">
+      <h2>${s.key === "brief" ? "Approved brief" : s.key === "packages" ? "Approved packages" : "Approved general pitch"}</h2>${stepPanel(s.key, event)}</div></div>`)}
+    <div class="toast" data-toast role="status" aria-live="polite"></div>
+    <div class="two-col">
+      <section class="panel">
+        <div class="panel-body">
+          ${event.brief ? moneyLine(money) : html`<p class="muted">The progress bar shows once the brief is approved.</p>`}
+          ${stageBar(stages, active.length)}
+          <ol class="flow" aria-label="Where this event is up to">
+            ${steps.map((s) => html`<li class="${s.done ? "done" : ""}">
+              ${s.filter
+                ? html`<button type="button" class="flow-step" data-action="step-filter" data-key="${s.key}" data-value="${s.filter}">`
+                : html`<span class="flow-step">`}
+                <span class="flow-label">${s.done ? "✓ " : ""}${s.label}</span><span class="flow-value">${s.value}</span>
+              ${s.filter ? new Safe("</button>") : new Safe("</span>")}
+            </li>`)}
+          </ol>
+          ${next && !tasks.length ? html`<p class="next-step"><strong>Next:</strong> ${next.next}</p>` : ""}
+          ${can("admin") ? html`<p class="edit-bar small"><span class="muted">Edit:</span>
+            ${[["event_brief", "Brief"], ["sponsorship_packages", "Packages"], ["general_pitch", "General pitch"]].map(([kind, label]) => editButton({ kind, event_slug: event.slug }, `${label}: ${event.title}`, label))}</p>` : ""}
+          ${can("head") ? html`
+            <details class="small settings"><summary>Event settings</summary>
+              <div class="grid-form" data-event="${event.slug}">
+                <label>Status <select data-field="status">${["planning", "active", "done"].map((s) => html`<option ${s === event.status ? new Safe("selected") : ""}>${s}</option>`)}</select></label>
+                <label>Date <input type="date" data-field="event_date" value="${isoDay(event.event_date)}"></label>
+                <label class="inline" style="align-self:end"><input type="checkbox" data-field="archived" ${event.archived ? new Safe("checked") : ""}> Archive this event</label>
+                <div style="align-self:end"><button type="button" class="btn btn-ghost" data-action="save-event">Save</button> <span data-msg></span></div>
+              </div>
+            </details>` : ""}
+        </div>
+      </section>
+      ${can("member") ? html`
+      <section class="panel">
+        <div class="panel-head"><h2>To do for this event</h2><span class="small muted">${tasks.length}</span></div>
+        <div class="panel-body">${tasks.length ? html`<ul class="tasks">${tasks.slice(0, 6).map((t) => taskRow(t, { inEvent: event.title }))}</ul>
+          ${tasks.length > 6 ? html`<p class="small muted task-more">And ${tasks.length - 6} more on <a href="#work">My work</a> (Whole team).</p>` : ""}` : html`<p class="muted">Nothing to do for this event right now.</p>`}</div>
+      </section>` : ""}
     </div>
-    <div class="card">
-      <h2 id="pipeline">Pipeline <span class="h-count">${active.length} companies</span></h2>
+    <section class="panel">
+      <div class="panel-head"><h2 id="pipeline">Companies <span class="h-count">${active.length}</span></h2>
+        ${can("head") ? html`<button type="button" class="btn btn-secondary" data-action="add-open" aria-expanded="false">+ Add company</button>` : ""}</div>
+      ${can("head") ? html`
+        <div class="add-box panel-body" hidden>
+          <div class="grid-form" data-add-company="${event.slug}">
+            <label>Company <input type="text" list="library-list" data-field="domain" placeholder="Type a name or domain" autocomplete="off"></label>
+            <datalist id="library-list">${library.filter((c) => !onEvent.has(c.domain)).map((c) => html`<option value="${c.domain}">${c.name}</option>`)}</datalist>
+            <label><span>Why they fit <span class="muted">(optional, Claude reads it)</span></span><input type="text" data-field="why_fit" maxlength="800"></label>
+            <div style="align-self:end"><button type="button" class="btn btn-primary" data-action="add-company">Add to this event</button> <span data-msg></span></div>
+          </div>
+          <p class="small muted">After adding, its page lists what's still missing (fact sheet, angle, deck) with the Claude command for each. Not in the list? ${can("admin") ? html`Add it on the <a href="#library">Companies</a> page` : "An admin can add it on the Companies page"}, or ask Claude for a prospect list (<code>/prospect-list</code>).</p>
+        </div>` : ""}
+      <div class="panel-body">
       ${prospects.length ? html`
         <div class="toolbar-row">
           <input type="search" id="pipe-search" placeholder="Search company or sector" aria-label="Search companies">
-          <label class="select-label">Show
-            <select id="pipe-filter" aria-label="Show companies">${pipeOptions(prospects)}</select></label>
+          <div class="fchips" role="group" aria-label="Quick filters">
+            ${chip("all", "All", active.length)}
+            ${chip("mine", "Mine", active.filter(PIPE_TESTS.mine).length)}
+            ${chip("missing", "Missing something", active.filter(PIPE_TESTS.missing).length)}
+            ${removed ? chip("removed", "Removed", removed) : ""}
+          </div>
+          <label class="select-label">More <select id="pipe-filter" aria-label="Show companies">${pipeOptions(prospects)}</select></label>
         </div>
         <div class="p-head p-cols-head" aria-hidden="true"><span>Company</span><span>Stage</span><span>Interest</span><span>Deck</span><span>Owner</span></div>
         <div id="pipe-rows">${prospects.map(prospectRow)}</div>
         <p class="empty" id="pipe-none" hidden>No companies match. <button type="button" class="btn-link" data-action="pipe-reset">Show all</button></p>`
-      : html`<p class="empty">No approved companies yet. Ask Claude for a prospect list (<code>/prospect-list</code>).</p>`}
-      ${can("head") ? html`
-        <details class="small settings add-company"><summary>Add a company from the library</summary>
-          <div class="grid-form" data-add-company="${event.slug}">
-            <label>Company <input type="text" list="library-list" data-field="domain" placeholder="Type a name or domain" autocomplete="off"></label>
-            <datalist id="library-list">${library.filter((c) => !onEvent.has(c.domain)).map((c) => html`<option value="${c.domain}">${c.name}</option>`)}</datalist>
-            <label><span>Why they fit <span class="muted">(optional)</span></span><input type="text" data-field="why_fit" maxlength="800"></label>
-            <div style="align-self:end"><button type="button" class="btn btn-ghost" data-action="add-company">Add to this event</button> <span data-msg></span></div>
-          </div>
-          <p class="small muted">Not in the library? ${can("admin") ? html`Add it on the <a href="#library">Companies</a> page` : "An admin can add it on the Companies page"}, or ask Claude for a prospect list (<code>/prospect-list</code>).</p>
-        </details>` : ""}
-    </div>
-    <div class="card">
-      <h2>Draft history</h2>
-      <div data-history="${event.slug}"><button type="button" class="btn btn-ghost" data-action="history" data-slug="${event.slug}">Show every draft for this event</button></div>
-    </div>`;
+      : html`<div class="empty-state"><p>No companies yet. Ask Claude for a prospect list${can("head") ? ", or add one by hand" : ""}.</p>
+          <button type="button" class="btn btn-secondary" data-action="copy-text" data-text="/prospect-list for ${event.slug}">Copy /prospect-list</button></div>`}
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Draft history</h2></div>
+      <div class="panel-body" data-history="${event.slug}"><button type="button" class="btn btn-ghost" data-action="history" data-slug="${event.slug}">Show every draft for this event</button></div>
+    </section>`;
 }
 
 export const deckState = (p) => p.deck_sent_on ? "sent" : p.deck_url ? "ready" : p.deck ? "approved" : p.deck_pending ? "pending" : "none";
@@ -114,6 +148,7 @@ export const PIPE_TESTS = {
   noowner: (p) => !p.owner_email,
   nosheet: (p) => !p.has_fact_sheet,
   suggested: (p) => Boolean(p.proposed_stage),
+  missing: (p) => (p.missing?.length ?? 0) > 0,
 };
 export function pipeTest(f) {
   if (f === "removed") return (p) => Boolean(p.removed_at);
@@ -139,7 +174,7 @@ export function pipeOptions(prospects) {
     <optgroup label="Stage">${STAGES.map((s) => opt(`stage:${s}`, STAGE_LABEL[s]))}${opt("suggested", "Claude suggests a new stage")}</optgroup>
     <optgroup label="Interest">${INTERESTS.map((i) => opt(`interest:${i}`, INTEREST_LABEL[i]))}</optgroup>
     <optgroup label="Deck">${DECK_STATES.map((d) => opt(`deck:${d}`, DECK_LABEL[d]))}</optgroup>
-    <optgroup label="Research">${opt("nosheet", "No fact sheet")}</optgroup>
+    <optgroup label="Research">${opt("missing", "Missing something")}${opt("nosheet", "No fact sheet")}</optgroup>
     ${opt("removed", "Removed from this event")}`;
 }
 
@@ -149,13 +184,14 @@ export function applyPipelineFilter() {
   const test = pipeTest(filters.pipe);
   const byId = new Map((pipeline?.prospects ?? []).map((p) => [p.id, p]));
   let shown = 0;
-  for (const row of app.querySelectorAll("#pipe-rows details.prospect")) {
+  for (const row of app.querySelectorAll("#pipe-rows [data-prospect]")) {
     const p = byId.get(row.dataset.prospect);
     row.hidden = !(p && test(p) && (!q || row.dataset.text.includes(q)));
     if (!row.hidden) shown++;
   }
   const none = document.getElementById("pipe-none");
   if (none) none.hidden = shown > 0;
+  for (const b of app.querySelectorAll('[data-action="pipe-chip"]')) b.setAttribute("aria-pressed", String(b.dataset.value === filters.pipe));
   const select = document.getElementById("pipe-filter");
   if (select && select.value !== filters.pipe) {
     if (![...select.options].some((o) => o.value === filters.pipe)) select.insertAdjacentHTML("beforeend", `<option value="${esc(filters.pipe)}">${esc(filters.pipe)}</option>`);
@@ -173,85 +209,17 @@ export function deckCell(p) {
 }
 export const interestChip = (i) => i && i !== "unknown" ? html`<span class="chip ${INTEREST_CHIP[i] ?? ""}">${INTEREST_LABEL[i]}</span>` : html`<span class="muted">—</span>`;
 
+// One company in the list. The whole row opens its page; the deck link stays its own link.
 export function prospectRow(p) {
-  const mine = p.owner_email === S.me.email;
-  const stageEditable = can("head") || mine;
-  const contacts = "contact_email" in p;
+  const n = p.missing?.length ?? 0;
   return html`
-    <details class="prospect" data-prospect="${p.id}" data-domain="${p.domain}" data-stage="${p.stage}" data-owner="${p.owner_email ?? ""}"
-      data-deck="${deckState(p)}" data-sheet="${p.has_fact_sheet ? "yes" : "no"}" data-text="${`${p.company} ${p.sector} ${p.domain}`.toLowerCase()}">
-      <summary class="p-head">
-        <span class="p-company">${p.removed_at ? html`<span class="chip red">Removed</span> ` : ""}<strong>${p.company}</strong><span class="small muted"> ${p.sector}${p.fit_score ? html` · <span title="How well they fit, out of 5">fit ${p.fit_score}/5</span>` : ""}</span>${p.package_fit ? html` <span class="chip">${p.package_fit}</span>` : ""}</span>
-        <span class="p-stage"><span class="chip ${p.stage === "won" ? "green" : p.stage === "lost" ? "red" : ""}">${STAGE_LABEL[p.stage]}</span>${p.proposed_stage ? html` <span class="chip gold" title="Claude suggests this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}</span>
-        <span class="p-interest">${interestChip(p.interest)}</span>
-        <span class="p-deck">${deckCell(p)}</span>
-        <span class="small ${p.owner_email ? "" : "muted"} p-owner">${p.owner_email ? ownerName(p.owner_email) : "No owner"}</span>
-      </summary>
-      <div class="p-body">
-        ${p.removed_at ? html`
-          <div class="notice row-actions">
-            <span>Removed from this event by ${ownerName(p.removed_by ?? "")} on ${day(p.removed_at)}${p.removed_reason ? html`: ${p.removed_reason}` : ""}. Claude doesn't see it, and new prospect lists keep it off.</span>
-            ${can("head") ? html`<button type="button" class="btn btn-navy" data-action="restore-prospect" data-id="${p.id}">Put it back on the event</button>` : ""}
-            <span data-msg></span>
-          </div>` : ""}
-        ${p.proposed_stage && stageEditable && !p.removed_at ? html`
-          <div class="suggest row-actions">
-            <span>Claude suggests moving this to <strong>${STAGE_LABEL[p.proposed_stage]}</strong>, from a logged update.</span>
-            <button type="button" class="btn btn-primary" data-action="accept-stage" data-id="${p.id}">Move to ${STAGE_LABEL[p.proposed_stage]}</button>
-            <button type="button" class="btn btn-ghost" data-action="dismiss-stage" data-id="${p.id}">Keep ${STAGE_LABEL[p.stage]}</button>
-            <span data-msg></span>
-          </div>` : ""}
-        <div class="p-cols">
-          <section>
-            <h4>About</h4>
-            <p><strong>Why they fit</strong>: ${p.why_fit || "—"}</p>
-            <p><strong>Angle</strong>: ${p.angle || "—"}</p>
-            ${can("admin") && !p.removed_at ? html`<p class="edit-bar small">${editButton({ kind: "prospect_angle", event_slug: pipeline.event.slug, domain: p.domain }, `Angle: ${p.company}`, "Edit angle")}${editButton({ kind: "fact_sheet", event_slug: pipeline.event.slug, domain: p.domain }, `Fact sheet: ${p.company}`, p.has_fact_sheet ? "Edit fact sheet" : "Write a fact sheet")}</p>` : ""}
-            ${reach(p.public_contacts)}
-            <p class="small">${p.has_fact_sheet ? html`<a href="#company/${encodeURIComponent(p.domain)}">Read the fact sheet</a>` : html`<span class="muted">No fact sheet yet. Ask Claude for one (<code>/fact-sheet</code>).</span>`}</p>
-            ${deckSection(p, stageEditable)}
-          </section>
-          <section>
-            <h4>Track</h4>
-            ${can("member") ? html`
-              <div class="grid-form one-col">
-                ${stageEditable ? html`
-                  <label>Stage <select data-field="stage">${STAGES.map((s) => html`<option value="${s}" ${s === p.stage ? new Safe("selected") : ""}>${STAGE_LABEL[s]}</option>`)}</select></label>
-                  <label>Are they interested? <select data-field="interest">${INTERESTS.map((i) => html`<option value="${i}" ${i === (p.interest ?? "unknown") ? new Safe("selected") : ""}>${INTEREST_LABEL[i]}</option>`)}</select></label>
-                  <label>Deck sent on <span class="small muted">(fills in when the stage becomes Deck sent)</span><input type="date" data-field="deck_sent_on" value="${isoDay(p.deck_sent_on)}"></label>`
-                  : html`<p class="small muted">Stage: ${STAGE_LABEL[p.stage]} · ${INTEREST_LABEL[p.interest ?? "unknown"]} (the owner or a Head changes these)</p>`}
-                ${can("head") ? html`<label>Owner <input type="email" data-field="owner_email" value="${p.owner_email ?? ""}" placeholder="name@aucegypt.edu"></label>` : ""}
-                ${contacts ? html`
-                  <p class="small muted">Your contacts below stay in the portal: Claude never sees them.</p>
-                  <label>Contact name <input type="text" data-field="contact_name" value="${p.contact_name}" maxlength="200"></label>
-                  <label>Contact email <input type="email" data-field="contact_email" value="${p.contact_email}" maxlength="200"></label>
-                  <label>Contact phone <input type="text" data-field="contact_phone" value="${p.contact_phone}" maxlength="60"></label>
-                  <label>Last contact <input type="date" data-field="last_contact" value="${isoDay(p.last_contact)}"></label>
-                  <label>Notes <span class="small muted">(team only, never sent to Claude)</span><textarea data-field="notes" rows="3" maxlength="5000">${p.notes}</textarea></label>` : ""}
-              </div>
-              <div class="row-actions">
-                <button type="button" class="btn btn-navy" data-action="save-prospect" data-id="${p.id}">Save changes</button>
-                ${!p.owner_email && !can("head") ? html`<button type="button" class="btn btn-ghost" data-action="claim" data-id="${p.id}">I'll own this one</button>` : ""}
-                ${can("head") && !p.removed_at ? html`<button type="button" class="btn btn-ghost danger" data-action="remove-ask" aria-expanded="false">Remove from this event…</button>` : ""}
-                <span data-msg data-save-msg></span>
-              </div>
-              ${can("head") && !p.removed_at ? html`
-                <div class="remove-box" hidden>
-                  <label>Why remove ${p.company}? <span class="muted">(optional, the team sees it)</span>
-                    <input type="text" data-remove-reason maxlength="500" placeholder="e.g. Not a fit this year, they asked us not to contact them"></label>
-                  <p class="small muted">It leaves the pipeline and Claude stops seeing it. Its updates and deck are kept; you can put it back any time.</p>
-                  <div class="row-actions">
-                    <button type="button" class="btn btn-danger" data-action="remove-prospect" data-id="${p.id}">Remove ${p.company}</button>
-                    <button type="button" class="btn btn-ghost" data-action="remove-ask">Cancel</button>
-                    <span data-msg></span>
-                  </div>
-                </div>` : ""}` : html`<p class="small muted">Owner: ${p.owner_email ?? "none"}</p>`}
-          </section>
-        </div>
-        <h4>Updates <span class="small muted">(log one by telling Claude what happened: <code>/log-update</code>)</span></h4>
-        ${p.updates.length ? p.updates.map((u) => html`<div class="update">${u.summary}${discussion(u.details)}${u.next_step ? html`<br><strong>Next:</strong> ${u.next_step}${u.next_step_date ? ` by ${day(u.next_step_date)}` : ""}` : ""}<br><span class="small muted">${u.author_email} · ${day(u.happened_on ?? u.created_at)}</span></div>`) : html`<p class="small muted">None yet.</p>`}
-      </div>
-    </details>`;
+    <div class="p-row p-head ${p.removed_at ? "is-removed" : ""}" data-prospect="${p.id}" data-domain="${p.domain}" data-text="${`${p.company} ${p.sector} ${p.domain}`.toLowerCase()}">
+      <span class="p-company"><a class="row-link" href="#event/${encodeURIComponent(pipeline.event.slug)}/${encodeURIComponent(p.domain)}"><strong dir="auto">${p.company}</strong></a><span class="small muted"> ${p.sector}${p.fit_score ? html` · <span title="How well they fit, out of 5">fit ${p.fit_score}/5</span>` : ""}</span>${p.package_fit ? html` <span class="chip">${p.package_fit}</span>` : ""}</span>
+      <span class="p-stage">${p.removed_at ? html`<span class="chip grey">Removed</span>` : html`<span class="chip stage-${p.stage}">${STAGE_LABEL[p.stage]}</span>`}${p.proposed_stage && !p.removed_at ? html` <span class="chip gold" title="Claude suggests this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}${n && !p.removed_at ? html` <span class="chip gold" title="${p.missing.map((m) => m.label).join(", ")}">${n} missing</span>` : ""}</span>
+      <span class="p-interest">${interestChip(p.interest)}</span>
+      <span class="p-deck">${deckCell(p)}</span>
+      <span class="small ${p.owner_email ? "" : "muted"} p-owner">${p.owner_email ? ownerName(p.owner_email) : "No owner"}</span>
+    </div>`;
 }
 
 export function deckSection(p, canMake) {
@@ -287,6 +255,12 @@ export async function saveProspect(id, row, extra = null) {
       const k = el.dataset.field;
       const v = el.value.trim();
       const isDate = k === "last_contact" || k === "deck_sent_on";
+      if (k === "amount_egp") {
+        const n = v.replace(/[,\s]/g, "");
+        if (n && !/^\d+$/.test(n)) return flash(msg, false, "Amount: whole Egyptian pounds, numbers only.");
+        if (n !== String(p.amount_egp ?? "")) body.amount_egp = n ? Number(n) : null;
+        continue;
+      }
       const before = isDate ? isoDay(p[k]) : k === "interest" ? (p[k] ?? "unknown") : (p[k] ?? "");
       if (v !== before) body[k] = (isDate || k === "owner_email") && !v ? null : v;
     }
@@ -305,6 +279,13 @@ export const handlers = {
     for (const b of app.querySelectorAll('[data-action="step-panel"]')) b.setAttribute("aria-expanded", "false");
     panel.hidden = !open;
     el.setAttribute("aria-expanded", String(open));
+  },
+  "pipe-chip": (el) => { filters.pipe = el.dataset.value; applyPipelineFilter(); },
+  "add-open": (el) => {
+    const box = app.querySelector(".add-box");
+    box.hidden = !box.hidden;
+    el.setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden) box.querySelector('[data-field="domain"]').focus();
   },
   "step-filter": (el) => {
     filters.pipe = el.dataset.value || "all";
@@ -333,8 +314,7 @@ export const handlers = {
   "remove-prospect": async (el) => {
     const row = el.closest("[data-prospect]");
     await call("prospect_remove", { id: el.dataset.id, reason: row.querySelector("[data-remove-reason]").value.trim() });
-    row.remove();
-    setTimeout(render, 300);
+    render();
   },
   "restore-prospect": async (el) => {
     const r = await call("prospect_restore", { id: el.dataset.id });
@@ -347,8 +327,8 @@ export const handlers = {
     const msg = box.querySelector("[data-msg]");
     if (!domain) return flash(msg, false, "Pick a company from the list.");
     const r = await call("prospect_add", { event_slug: box.dataset.addCompany, domain, why_fit: box.querySelector('[data-field="why_fit"]').value.trim() });
-    flash(msg, true, r.message);
-    setTimeout(render, 900);
+    flash(msg, true, `${r.message} Opening its page…`);
+    setTimeout(() => { location.hash = `#event/${encodeURIComponent(box.dataset.addCompany)}/${encodeURIComponent(domain.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0])}`; }, 900);
   },
   "accept-stage": (el) => saveProspect(el.dataset.id, el.closest("[data-prospect]"), { accept_proposed: true }),
   "dismiss-stage": (el) => saveProspect(el.dataset.id, el.closest("[data-prospect]"), { dismiss_proposed: true }),

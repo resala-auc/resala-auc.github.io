@@ -45,7 +45,7 @@ const sheet = (domain: string, angle = "Your Ramadan giving, at scale") => ({
 });
 
 async function wipe() {
-  await sql`truncate sp_updates, sp_prospects, sp_fact_sheets, sp_drafts, sp_companies, sp_events, sp_tokens, sp_exports, sp_rate, sp_oauth_codes, sp_oauth_clients, sp_users cascade`;
+  await sql`truncate sp_task_marks, sp_updates, sp_prospects, sp_fact_sheets, sp_drafts, sp_companies, sp_events, sp_tokens, sp_exports, sp_rate, sp_oauth_codes, sp_oauth_clients, sp_users cascade`;
   for (const u of [admin, head, member, viewer]) {
     await sql`insert into sp_users (email, name, role) values (${u.email}, ${u.name}, ${u.role})`;
   }
@@ -1177,6 +1177,102 @@ Deno.test({ name: "Admin edits of approved data, restore, companies by hand, rem
   assertEquals(self.status, 400); assertStringIncludes(self.body.error, "own admin access");
   assertEquals((await portal(admin, "user_save", { email: head.email, role: "admin" })).status, 200);
   assertEquals((await portal(head, "user_save", { email: admin.email, role: "head" })).status, 200);
+}});
+
+Deno.test({ name: "My work: to-dos, Done / Snooze / Undo, who added a company, money per company", ...opts, fn: async () => {
+  await wipe();
+  const token = await tokenFor(member);
+  const saved = await tool(token, "save_event_brief", { brief });
+  const slug = saved.value.event_slug;
+  await approveDraft(sql, head, saved.value.draft_id, {}, 90);
+  const list = await tool(token, "save_prospect_list", { event_slug: slug, list: { prospects: [prospect("Banque Misr", "banquemisr.com")] } });
+  await approveDraft(sql, head, list.value.draft_id, {}, 90);
+  type T = { key: string; cause: string; rule: string; command?: string; mine: boolean };
+  type W = { all: T[]; counts: { mine: number; approvals: number }; events: Record<string, number>[] };
+  const tasks = async (who: Caller, scope = "mine"): Promise<W> => {
+    const r = await portal(who, "work", { scope });
+    assertEquals(r.status, 200, JSON.stringify(r.body));
+    return { ...r.body, all: [...r.body.groups.overdue, ...r.body.groups.today, ...r.body.groups.week] as T[] };
+  };
+  const row = async (domain: string) => (await portal(head, "pipeline", { event_slug: slug })).body.prospects.find((x: { domain: string }) => x.domain === domain);
+
+  // Who added it: the list-maker, via the list; a hand-added one, by the Head.
+  const bm = await row("banquemisr.com");
+  assertEquals([bm.added_by, bm.added_via], [member.email, "prospect_list"]);
+  await sql`insert into sp_companies (name, domain, sector, approved) values ('Edita', 'edita.com', 'Food', true)`;
+  assertEquals((await portal(head, "prospect_add", { event_slug: slug, domain: "edita.com" })).status, 200);
+  const ed = await row("edita.com");
+  assertEquals([ed.added_by, ed.added_via], [head.email, "manual"]);
+  assertEquals(ed.missing.map((m: { key: string }) => m.key), ["fact_sheet", "angle", "why_fit"]); // no pitch yet: no deck
+  assertEquals(ed.missing[0].command, `/fact-sheet edita.com for ${slug}`);
+
+  // Viewer: progress only. Target from the brief.
+  const v = await tasks(viewer);
+  assertEquals(v.all, []);
+  assertEquals(v.events[0].target_egp, 3360000);
+  assertEquals(v.events[0].companies, 2);
+
+  // Head: research for both (Edita as its adder, Banque Misr as a Head: list companies aren't the list-maker's chore),
+  // owners to pick, next event step. Member: none of these.
+  const h = await tasks(head);
+  const keys = h.all.map((t) => t.key);
+  assert(keys.includes(`research:${ed.id}`) && keys.includes(`research:${bm.id}`), JSON.stringify(keys));
+  assert(h.all.some((t) => t.rule === "no_owner") && h.all.some((t) => t.rule === "event_step" && t.cause === "packages"));
+  assertEquals((await tasks(member)).all, []);
+  assert((await tasks(member, "team")).all.length >= 3); // the team view shows everyone's
+
+  // Done hides it; Undo brings it back; a new missing item brings it back too.
+  const research = h.all.find((t) => t.key === `research:${ed.id}`)!;
+  assertEquals((await portal(viewer, "task_mark", { key: research.key, cause: research.cause, state: "done" })).status, 403);
+  assertEquals((await portal(head, "task_mark", { key: "x:1", cause: "", state: "done" })).status, 400);
+  assertEquals((await portal(head, "task_mark", { key: research.key, cause: research.cause, state: "done" })).status, 200);
+  assert(!(await tasks(head)).all.some((t) => t.key === research.key));
+  await portal(head, "task_mark", { key: research.key, cause: research.cause, state: "clear" });
+  assert((await tasks(head)).all.some((t) => t.key === research.key));
+  await portal(head, "task_mark", { key: research.key, cause: research.cause, state: "done" });
+  await sql`update sp_prospects set why_fit = 'Snacks for packs' where id = ${ed.id}`; // a gap filled: stays hidden
+  assert(!(await tasks(head)).all.some((t) => t.key === research.key));
+  await sql`update sp_events set pitch = '{"headline":"x"}' where slug = ${slug}`; // a deck is now missing too: back
+  const back = (await tasks(head)).all.find((t) => t.key === research.key)!;
+  assertEquals(back.cause, "angle,deck,fact_sheet");
+  await sql`update sp_events set pitch = null where slug = ${slug}`;
+
+  // Snooze: hidden for 3 days, then back.
+  await portal(head, "task_mark", { key: back.key, cause: back.cause, state: "snooze" });
+  assert(!(await tasks(head)).all.some((t) => t.key === back.key));
+  const [mark] = await sql`select until > now() + interval '71 hours' as later from sp_task_marks where task_key = ${back.key}`;
+  assert(mark.later);
+  await sql`update sp_task_marks set until = now() - interval '1 minute' where task_key = ${back.key}`;
+  assert((await tasks(head)).all.some((t) => t.key === back.key));
+
+  // Follow-up for the owner after a quiet week; no contact details or notes in the reply.
+  await sql`update sp_prospects set owner_email = ${member.email}, stage = 'contacted', last_contact = current_date - 8,
+              contact_email = 'cfo@banquemisr.com', notes = 'secret note' where id = ${bm.id}`;
+  const m = await tasks(member);
+  assert(m.all.some((t) => t.key === `follow_up:${bm.id}`), JSON.stringify(m.all));
+  const text = JSON.stringify(await portal(member, "work", { scope: "team" }));
+  assert(!text.includes("cfo@banquemisr.com") && !text.includes("secret note"));
+  assertEquals(m.counts.mine >= 1, true);
+
+  // Money: owner or Head only, whole EGP, not negative; won amounts add up on the event.
+  assertEquals((await portal(viewer, "prospect_update", { id: ed.id, amount_egp: 5 })).status, 403);
+  assertEquals((await portal(member, "prospect_update", { id: ed.id, amount_egp: 5 })).status, 403);
+  assertEquals((await portal(member, "prospect_update", { id: bm.id, amount_egp: -1 })).status, 400);
+  assertEquals((await portal(member, "prospect_update", { id: bm.id, amount_egp: 250000, in_kind_note: "Plus 500 bags of rice", stage: "won" })).status, 200);
+  assertEquals([(await row("banquemisr.com")).amount_egp, (await row("banquemisr.com")).in_kind_note], [250000, "Plus 500 bags of rice"]);
+  assertEquals((await tasks(viewer)).events[0].raised_egp, 250000);
+  assertEquals((await tasks(viewer)).events[0].won, 1);
+
+  // Heads can fill "why they fit" after adding a company; members can't.
+  assertEquals((await portal(member, "prospect_update", { id: ed.id, why_fit: "x" })).status, 403);
+  assertEquals((await portal(head, "prospect_update", { id: ed.id, why_fit: "Snacks in every pack" })).status, 200);
+  assertEquals((await row("edita.com")).why_fit, "Snacks in every pack");
+
+  // Approvals count for Heads; waiting drafts become "approve" to-dos.
+  await tool(token, "save_fact_sheet", { event_slug: slug, sheet: sheet("edita.com") });
+  const h2 = await tasks(head);
+  assertEquals(h2.counts.approvals, 1);
+  assert(h2.all.some((t) => t.rule === "approve"));
 }});
 
 Deno.test("buildMirror only has whitelisted columns", () => {

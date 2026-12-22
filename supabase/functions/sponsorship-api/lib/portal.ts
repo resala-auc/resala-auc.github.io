@@ -15,6 +15,8 @@ import { finishApprovedDeck, trashReviewCopy } from "./deckupload.ts";
 import { buildDeck, driveFileId, type Placed, tidyDeckFolder, warningText } from "./slides.ts";
 import { eventBySlug, listEvents } from "./store.ts";
 import { InputError, normalizeDomain } from "./text.ts";
+import { missingParts } from "./todos.ts";
+import { markTask, prospectFacts, work } from "./work.ts";
 
 export type PortalEnv = { googleClientId: string; sessionSecret: string };
 
@@ -53,6 +55,18 @@ export async function handle(
   switch (action) {
     case "me":
       return caller;
+
+    /* ----- My work ----- */
+    case "work": {
+      const input = parse(z.object({ scope: z.enum(["mine", "team"]).default("mine") }), body);
+      return await work(sql, caller, input.scope);
+    }
+    case "task_mark": {
+      const input = parse(z.object({
+        key: z.string().max(200), cause: z.string().max(500), state: z.enum(["done", "snooze", "clear"]),
+      }), body);
+      return await markTask(sql, caller, input);
+    }
 
     /* ----- Approvals ----- */
     case "inbox":
@@ -159,7 +173,8 @@ export async function handle(
         select p.id, c.name as company, c.domain, c.sector, p.fit_score, p.why_fit, p.sponsor_type, p.package_fit, p.angle,
                p.stage, p.proposed_stage, p.owner_email, p.last_contact, p.updated_at,
                p.deck, p.deck_url, p.deck_made_at, p.interest, p.deck_sent_on,
-               p.removed_at, p.removed_by, p.removed_reason,
+               p.removed_at, p.removed_by, p.removed_reason, p.added_by, p.added_via, p.created_at,
+               p.amount_egp, p.in_kind_note,
                exists(select 1 from sp_fact_sheets s where s.company_id = c.id) as has_fact_sheet,
                (select s.sheet->'public_contacts' from sp_fact_sheets s where s.company_id = c.id
                  order by s.verified_at desc limit 1) as public_contacts,
@@ -172,6 +187,11 @@ export async function handle(
         from sp_prospects p join sp_companies c on c.id = p.company_id
         where p.event_id = ${event.id}
         order by p.fit_score desc nulls last, c.name`;
+      // What each company still needs (same rules as the "Finish research" to-do).
+      for (const p of prospects) {
+        p.missing = missingParts(prospectFacts(p, event));
+        p.amount_egp = p.amount_egp === null ? null : Number(p.amount_egp);
+      }
       return { event, prospects };
     }
     case "prospect_update":
@@ -204,7 +224,7 @@ export async function handle(
       const [company] = await sql`select id, name, archived from sp_companies where domain = ${domain} and approved`;
       if (!company) throw new InputError(`${domain} is not in the companies library. Add it on the Companies page (admins) or through a prospect list (/prospect-list).`);
       if (company.archived) throw new InputError(`${company.name} is archived in the library. Restore it there first.`);
-      return { saved: true, message: await addToEvent(sql, event, company, input.why_fit) };
+      return { saved: true, message: await addToEvent(sql, event, company, input.why_fit, caller.email) };
     }
     case "tidy_decks": {
       requireRole(caller, "head", "tidy the decks folder");
@@ -418,6 +438,9 @@ async function updateProspect(sql: Sql, caller: Caller, body: Row) {
     contact_phone: z.string().trim().max(60).optional(),
     notes: z.string().max(5000).optional(),
     last_contact: OptionalDate,
+    amount_egp: z.number().int().nonnegative().max(999_999_999_999).nullable().optional(),
+    in_kind_note: z.string().trim().max(500).optional(),
+    why_fit: z.string().trim().max(800).optional(),
   }), body);
 
   return await sql.begin(async (tx: Tx) => {
@@ -437,9 +460,12 @@ async function updateProspect(sql: Sql, caller: Caller, body: Row) {
       if (input.stage !== undefined) stage = input.stage;
       proposed = null;
     }
-    if ((input.interest !== undefined || input.deck_sent_on !== undefined) && !isOwner && !isHead) {
+    if ((input.interest !== undefined || input.deck_sent_on !== undefined || input.amount_egp !== undefined ||
+         input.in_kind_note !== undefined) && !isOwner && !isHead) {
       throw new AuthError("Only this prospect's owner or a Head can change where it stands.");
     }
+    // Why they fit is read by Claude, like the one typed when a Head adds a company.
+    if (input.why_fit !== undefined && !isHead) throw new AuthError("Only a Head can change why a company fits.");
     // Moving to "deck sent" records the day, unless a day was given.
     let deckSentOn = input.deck_sent_on === undefined ? p.deck_sent_on : input.deck_sent_on;
     if (stage === "deck_sent" && p.stage !== "deck_sent" && !deckSentOn) deckSentOn = new Date().toISOString().slice(0, 10);
@@ -460,6 +486,9 @@ async function updateProspect(sql: Sql, caller: Caller, body: Row) {
       update sp_prospects set
         stage = ${stage}, proposed_stage = ${proposed}, owner_email = ${owner},
         interest = ${input.interest ?? p.interest}, deck_sent_on = ${deckSentOn},
+        amount_egp = ${input.amount_egp === undefined ? p.amount_egp : input.amount_egp},
+        in_kind_note = ${input.in_kind_note ?? p.in_kind_note},
+        why_fit = ${input.why_fit ?? p.why_fit},
         contact_name = ${input.contact_name ?? p.contact_name},
         contact_email = ${input.contact_email ?? p.contact_email},
         contact_phone = ${input.contact_phone ?? p.contact_phone},

@@ -18,10 +18,12 @@ import { handlers as libraryHandlers } from "./js/pages/library.js";
 import { handlers as companyHandlers } from "./js/pages/company.js";
 import { handlers as setupHandlers } from "./js/pages/setup.js";
 import { handlers as teamHandlers } from "./js/pages/team.js";
+import { handlers as workHandlers } from "./js/pages/work.js";
+import { handlers as prospectHandlers } from "./js/pages/prospect.js";
 
 const handlers = {
   ...shellHandlers, ...editHandlers, ...inboxHandlers, ...eventHandlers,
-  ...libraryHandlers, ...companyHandlers, ...setupHandlers, ...teamHandlers,
+  ...libraryHandlers, ...companyHandlers, ...setupHandlers, ...teamHandlers, ...workHandlers, ...prospectHandlers,
 };
 
 app.addEventListener("click", async (event) => {
@@ -36,7 +38,7 @@ app.addEventListener("click", async (event) => {
   el.disabled = true;
   try { await handlers[el.dataset.action](el); }
   catch (error) {
-    const msg = el.closest(".row-actions, [data-draft], [data-prospect], [data-user], .grid-form, .card")?.querySelector("[data-msg], #export-msg, #token-msg");
+    const msg = el.closest(".row-actions, [data-draft], [data-prospect], [data-user], .grid-form, .card, .panel")?.querySelector("[data-msg], #export-msg, #token-msg");
     if (msg) flash(msg, false, error.message); else alertBox(error.message);
   } finally { el.disabled = false; }
 });

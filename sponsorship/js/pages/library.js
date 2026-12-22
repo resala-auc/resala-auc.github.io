@@ -1,10 +1,11 @@
-import { call, can, day, driveProblem, flash, html, set, showDriveProblem } from "../core.js";
+import { call, can, day, driveProblem, flash, html, pageHead, set, showDriveProblem } from "../core.js";
 
 /* ---------- Library ---------- */
 export async function viewLibrary() {
   const rows = await call("library", { include_archived: false });
   const events = can("admin") ? (await call("events")).filter((e) => !e.archived) : [];
   return html`
+    ${pageHead("Companies", { sub: `${rows.length} companies a Head approved, shared across events. A fact sheet goes stale after 90 days; Claude researches it again next time.` })}
     ${can("admin") ? html`<div class="card">
       <details class="add-new"><summary><strong>+ Add a company</strong> <span class="small muted">found without Claude</span></summary>
         <div class="grid-form" id="new-company">
@@ -18,8 +19,6 @@ export async function viewLibrary() {
         <p class="small muted">It's added as approved. Then ask Claude for its fact sheet (<code>/fact-sheet</code>), or write one with Edit fact sheet on the event's pipeline.</p>
       </details></div>` : ""}
     <div class="card">
-      <h2>Companies <span class="h-count">${rows.length}</span></h2>
-      <p class="small muted">Every company a Head approved, shared across events. A fact sheet goes stale after 90 days; Claude researches it again next time.</p>
       <input type="search" id="lib-filter" placeholder="Search name, website or sector" style="width:100%;margin-bottom:10px" aria-label="Search companies">
       <div class="table-wrap"><table>
         <thead><tr><th>Company</th><th>Sector</th><th>Fact sheet</th></tr></thead>

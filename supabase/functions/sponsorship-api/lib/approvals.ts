@@ -136,8 +136,9 @@ export async function applyDraft(
       if (company.archived) { skipped.push(domain); continue; }
       const companyId = company.id;
       const [row] = await tx`
-        insert into sp_prospects (event_id, company_id, fit_score, why_fit, sponsor_type, package_fit)
-        values (${draft.event_id}, ${companyId}, ${p.fit_score}, ${p.why_fit}, ${p.sponsor_type}, ${p.package_fit ?? ""})
+        insert into sp_prospects (event_id, company_id, fit_score, why_fit, sponsor_type, package_fit, added_by, added_via)
+        values (${draft.event_id}, ${companyId}, ${p.fit_score}, ${p.why_fit}, ${p.sponsor_type}, ${p.package_fit ?? ""},
+                ${draft.created_by}, 'prospect_list')
         on conflict (event_id, company_id) do update set
           fit_score = excluded.fit_score, why_fit = excluded.why_fit, sponsor_type = excluded.sponsor_type,
           package_fit = case when excluded.package_fit = '' then sp_prospects.package_fit else excluded.package_fit end,

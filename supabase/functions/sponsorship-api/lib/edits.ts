@@ -156,9 +156,11 @@ export async function restoreVersion(sql: Sql, caller: Caller, draftId: string, 
  * Puts a library company on an event, or back on it if it was removed. The
  * why-fit text is kept when the new one is empty.
  */
-export async function addToEvent(sql: Sql | Tx, event: Row, company: Row, whyFit: string): Promise<string> {
+/** A company put on an event by hand in the portal. Records who added it, for the "Finish research" to-do. */
+export async function addToEvent(sql: Sql | Tx, event: Row, company: Row, whyFit: string, addedBy: string): Promise<string> {
   const [row] = await sql`
-    insert into sp_prospects (event_id, company_id, why_fit) values (${event.id}, ${company.id}, ${whyFit})
+    insert into sp_prospects (event_id, company_id, why_fit, added_by, added_via)
+    values (${event.id}, ${company.id}, ${whyFit}, ${addedBy}, 'manual')
     on conflict (event_id, company_id) do update set
       removed_at = null, removed_by = null, removed_reason = '', updated_at = now(),
       why_fit = case when excluded.why_fit = '' then sp_prospects.why_fit else excluded.why_fit end
@@ -184,7 +186,7 @@ export async function createCompany(
       insert into sp_companies (name, domain, sector, approved) values (${input.name}, ${domain}, ${input.sector}, true)
       on conflict (domain) do update set name = excluded.name, sector = excluded.sector, approved = true
       returning id, name`;
-    const added = event ? ` ${await addToEvent(tx, event, company, input.why_fit)}` : "";
+    const added = event ? ` ${await addToEvent(tx, event, company, input.why_fit, caller.email)}` : "";
     const message = existing?.approved ? `${company.name} was already in the library.${added}` : `Added ${company.name} to the library.${added}`;
     return { saved: true, message, domain };
   });

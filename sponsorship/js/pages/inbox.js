@@ -1,4 +1,4 @@
-import { KIND_LABEL, S, Safe, afterChange, app, call, can, day, driveProblem, filters, flash, html, render, set, showDriveProblem } from "../core.js";
+import { KIND_LABEL, S, Safe, afterChange, app, call, can, day, driveProblem, filters, flash, html, pageHead, render, set, showDriveProblem } from "../core.js";
 import { draftBody } from "../content.js";
 import { refreshTabs } from "../shell.js";
 
@@ -7,7 +7,7 @@ export let inbox = [];
 export async function viewInbox() {
   inbox = await call("inbox");
   S.inboxCount = inbox.length;
-  if (!inbox.length) return html`<div class="card"><h2>Approvals</h2><p class="empty">Nothing waiting. Everything Claude saved has been reviewed.<br><a href="#events">Go to the events</a></p></div>`;
+  if (!inbox.length) return html`${pageHead("Approvals")}<div class="card"><p class="empty">Nothing waiting. Everything Claude saved has been reviewed.<br><a href="#events">Go to the events</a></p></div>`;
   const kinds = [...new Set(inbox.map((d) => d.kind))];
   const events = [...new Set(inbox.map((d) => d.event_title))];
   if (filters.draftEvent !== "all" && !events.includes(filters.draftEvent)) filters.draftEvent = "all";
@@ -15,9 +15,8 @@ export async function viewInbox() {
   const n = (k, v) => inbox.filter((d) => d[k] === v).length;
   const opt = (value, label, current) => html`<option value="${value}" ${value === current ? new Safe("selected") : ""}>${label}</option>`;
   return html`
+    ${pageHead("Approvals", { badge: `${inbox.length} waiting`, sub: "Check the facts and open the sources before approving: nothing reaches the companies list or the pipeline until a Head approves it." })}
     <div class="card">
-      <h2>Approvals <span class="h-count">${inbox.length} waiting</span></h2>
-      <p class="small muted">Check the facts and open the sources before approving: nothing reaches the companies list or the pipeline until a Head approves it.</p>
       ${can("head") ? "" : html`<p class="notice">You can read drafts. Only a Head or the President can approve them.</p>`}
       <div class="toolbar-row">
         <label class="select-label">Event
