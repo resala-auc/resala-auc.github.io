@@ -72,7 +72,7 @@ export const set = (el, content) => { el.innerHTML = part(content); };
 export const flash = (el, ok, text) => set(el, html`<span class="${ok ? "ok-msg" : "err-msg"}" role="status">${text}</span>`);
 
 // Filters are kept while you stay in the portal.
-export const filters = { draftEvent: "all", draftKind: "all", pipe: "all", pipeQ: "" };
+export const filters = { draftEvent: "all", draftKind: "all", pipe: "all", pipeQ: "", pipeSel: "", draftSel: "" };
 
 export const egp = (n) => n || n === 0 ? `EGP ${Number(n).toLocaleString("en")}` : "";
 export const ownerName = (email) => email === S.me.email ? "You" : String(email).split("@")[0];

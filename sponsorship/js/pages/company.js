@@ -1,3 +1,4 @@
+import { initials } from "./prospect.js";
 import { STAGE_LABEL, Safe, app, call, can, day, egp, flash, html, ownerName, pageHead, render, shortDay } from "../core.js";
 import { claims, reach } from "../content.js";
 import { editButton } from "../edit.js";
@@ -19,14 +20,15 @@ export async function viewCompany(domain) {
   const factEvent = onEvents.find((e) => !e.event_archived);
 
   return html`
+    <div class="rec-head"><span class="logo-badge" aria-hidden="true">${initials(company.name)}</span>
     ${pageHead(company.name, {
       sub: html`${company.domain}${company.sector ? ` · ${company.sector}` : ""}${company.previously_sponsored ? html` · <span class="chip gold">Sponsored us before</span>` : ""}${company.archived ? html` · <span class="chip grey">Archived</span>` : ""}`,
       actions: html`
         ${can("head") ? html`<button type="button" class="btn btn-secondary" data-action="co-add-open" aria-expanded="false">Add to an event</button>` : ""}
         ${can("member") ? html`<button type="button" class="btn btn-primary" data-action="person-open">+ Add person</button>` : ""}`,
-    })}
+    })}</div>
     <div class="toast" data-toast role="status" aria-live="polite"></div>
-    <div class="stats">
+    <div class="stats inline-stats">
       <div class="stat"><b>${onEvents.length}</b><span>${onEvents.length === 1 ? "event" : "events"}</span></div>
       <div class="stat"><b>${won.length}</b><span>won</span></div>
       <div class="stat"><b>${given ? egp(given) : "—"}</b><span>given so far${inKind.length ? ` · plus in kind` : ""}</span></div>

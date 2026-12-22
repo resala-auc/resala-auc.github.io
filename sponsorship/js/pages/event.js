@@ -2,6 +2,7 @@ import { DECK_LABEL, DECK_STATES, INTERESTS, INTEREST_CHIP, INTEREST_LABEL, KIND
 import { deckBody, discussion, packagesBody, pitchBody, reach, themeLine } from "../content.js";
 import { editButton } from "../edit.js";
 import { moneyLine, stageBar, taskRow } from "./work.js";
+import { cfSelect } from "../fields.js";
 
 export let pipeline = null;
 export const setPipeline = (p) => { pipeline = p; };
@@ -40,7 +41,7 @@ export function stepPanel(key, event) {
 }
 
 export async function viewEvent(slug) {
-  if (pipeline?.event?.slug !== slug) { filters.pipe = "all"; filters.pipeQ = ""; }
+  if (pipeline?.event?.slug !== slug) { filters.pipe = "all"; filters.pipeQ = ""; filters.pipeSel = ""; }
   const [data, work, library] = await Promise.all([
     call("pipeline", { event_slug: slug }),
     can("member") ? call("work", { scope: "team" }).catch(() => null) : null,
@@ -52,91 +53,130 @@ export async function viewEvent(slug) {
   const removed = prospects.length - active.length;
   const steps = eventSteps(event, active);
   const onEvent = new Set(active.map((p) => p.domain));
-  const next = steps.find((s) => !s.done && s.next);
   const stages = Object.fromEntries(STAGES.map((st) => [st, active.filter((p) => p.stage === st).length]));
   const money = { target_egp: event.brief?.ask?.money_egp ?? null, raised_egp: active.filter((p) => p.stage === "won").reduce((n, p) => n + (p.amount_egp ?? 0), 0) };
-  const tasks = work ? Object.values(work.groups).flat().filter((t) => t.event_slug === slug) : [];
+  eventTasks = work ? Object.values(work.groups).flat().filter((t) => t.event_slug === slug) : [];
+  followIds = new Set(eventTasks.filter((t) => t.rule === "follow_up").map((t) => t.key.split(":")[1]));
   const panels = steps.filter((s) => s.panel);
-  const chip = (value, label, n) => html`<button type="button" class="fchip" data-action="pipe-chip" data-value="${value}" aria-pressed="${filters.pipe === value}">${label} <span class="muted">${n}</span></button>`;
+  if (!active.some((p) => p.domain === filters.pipeSel)) filters.pipeSel = active[0]?.domain ?? "";
+  const sel = active.find((p) => p.domain === filters.pipeSel);
+  const chip = (value, label, n) => html`<button type="button" class="fchip" data-action="pipe-chip" data-value="${value}" aria-pressed="${filters.pipe === value}">${label} <span class="n">${n}</span></button>`;
   return html`
     ${pageHead(event.title, {
-      sub: html`${event.event_date ? day(event.event_date) : "No date yet"} · <span class="chip">${event.status}</span>${event.archived ? html` <span class="chip">archived</span>` : ""}`,
-      actions: panels.map((s) => html`<button type="button" class="btn btn-secondary" data-action="step-panel" data-key="${s.key}" aria-expanded="false">${s.key === "brief" ? "Brief" : s.key === "packages" ? "Packages" : "Pitch"}</button>`),
+      sub: html`<span class="chip">${event.status}</span>${event.archived ? html` <span class="chip grey">archived</span>` : ""} ${event.event_date ? day(event.event_date) : "No date yet"}`,
+      actions: html`${panels.map((s) => html`<button type="button" class="btn btn-secondary" data-action="step-panel" data-key="${s.key}" aria-expanded="false">${s.key === "brief" ? "Brief" : s.key === "packages" ? "Packages" : "Pitch"}</button>`)}
+        ${can("head") ? html`<button type="button" class="btn btn-ghost" data-action="settings-open" aria-expanded="false" aria-label="Event settings" title="Event settings">⋯</button>` : ""}`,
     })}
     ${panels.map((s) => html`<div class="panel step-panel" data-panel="${s.key}" hidden><div class="panel-body">
-      <h2>${s.key === "brief" ? "Approved brief" : s.key === "packages" ? "Approved packages" : "Approved general pitch"}</h2>${stepPanel(s.key, event)}</div></div>`)}
+      <h2>${s.key === "brief" ? "Approved brief" : s.key === "packages" ? "Approved packages" : "Approved general pitch"}</h2>${stepPanel(s.key, event)}
+      ${can("admin") ? html`<p class="edit-bar small">${editButton({ kind: s.key === "brief" ? "event_brief" : s.key === "packages" ? "sponsorship_packages" : "general_pitch", event_slug: event.slug }, `${s.label}: ${event.title}`, `Change the ${s.label.toLowerCase()}`)}</p>` : ""}</div></div>`)}
+    ${can("head") ? html`
+      <div class="panel settings-box" hidden><div class="panel-body">
+        <h2>Event settings</h2>
+        <div class="grid-form" data-event="${event.slug}">
+          <label>Status <select data-field="status">${["planning", "active", "done"].map((s) => html`<option ${s === event.status ? new Safe("selected") : ""}>${s}</option>`)}</select></label>
+          <label>Date <input type="date" data-field="event_date" value="${isoDay(event.event_date)}"></label>
+          <label class="inline" style="align-self:end"><input type="checkbox" data-field="archived" ${event.archived ? new Safe("checked") : ""}> Archive this event</label>
+          <div style="align-self:end"><button type="button" class="btn btn-secondary" data-action="save-event">Save</button> <span data-msg></span></div>
+        </div>
+        <p class="small"><button type="button" class="btn-link" data-action="history" data-slug="${event.slug}">Show every draft for this event</button></p>
+        <div data-history="${event.slug}"></div>
+      </div></div>` : ""}
     <div class="toast" data-toast role="status" aria-live="polite"></div>
-    <div class="two-col">
+    <div class="two-col ev-top">
       <section class="panel">
         <div class="panel-body">
-          ${event.brief ? moneyLine(money) : html`<p class="muted">The progress bar shows once the brief is approved.</p>`}
+          ${event.brief ? moneyLine(money) : html`<p class="muted">The money bar shows once the brief is approved.</p>`}
           ${stageBar(stages, active.length)}
-          <ol class="flow" aria-label="Where this event is up to">
-            ${steps.map((s) => html`<li class="${s.done ? "done" : ""}">
-              ${s.filter
-                ? html`<button type="button" class="flow-step" data-action="step-filter" data-key="${s.key}" data-value="${s.filter}">`
-                : html`<span class="flow-step">`}
-                <span class="flow-label">${s.done ? "✓ " : ""}${s.label}</span><span class="flow-value">${s.value}</span>
-              ${s.filter ? new Safe("</button>") : new Safe("</span>")}
-            </li>`)}
-          </ol>
-          ${next && !tasks.length ? html`<p class="next-step"><strong>Next:</strong> ${next.next}</p>` : ""}
-          ${can("admin") ? html`<p class="edit-bar small"><span class="muted">Edit:</span>
-            ${[["event_brief", "Brief"], ["sponsorship_packages", "Packages"], ["general_pitch", "General pitch"]].map(([kind, label]) => editButton({ kind, event_slug: event.slug }, `${label}: ${event.title}`, label))}</p>` : ""}
-          ${can("head") ? html`
-            <details class="small settings"><summary>Event settings</summary>
-              <div class="grid-form" data-event="${event.slug}">
-                <label>Status <select data-field="status">${["planning", "active", "done"].map((s) => html`<option ${s === event.status ? new Safe("selected") : ""}>${s}</option>`)}</select></label>
-                <label>Date <input type="date" data-field="event_date" value="${isoDay(event.event_date)}"></label>
-                <label class="inline" style="align-self:end"><input type="checkbox" data-field="archived" ${event.archived ? new Safe("checked") : ""}> Archive this event</label>
-                <div style="align-self:end"><button type="button" class="btn btn-ghost" data-action="save-event">Save</button> <span data-msg></span></div>
-              </div>
-            </details>` : ""}
+          <ul class="step-chips" aria-label="Where this event is up to">
+            ${steps.filter((s) => !["keen", "won", "sent"].includes(s.key)).map((s) => html`<li>${s.filter
+              ? html`<button type="button" class="step-chip ${s.done ? "done" : s.next ? "todo" : ""}" data-action="step-filter" data-value="${s.filter}" title="${s.done ? "" : s.next ?? ""}">${stepText(s)}</button>`
+              : html`<span class="step-chip ${s.done ? "done" : s.next ? "todo" : ""}" title="${s.done ? "" : s.next ?? ""}">${stepText(s)}</span>`}</li>`)}
+          </ul>
         </div>
       </section>
       ${can("member") ? html`
       <section class="panel">
-        <div class="panel-head"><h2>To do for this event</h2><span class="small muted">${tasks.length}</span></div>
-        <div class="panel-body">${tasks.length ? html`<ul class="tasks">${tasks.slice(0, 6).map((t) => taskRow(t, { inEvent: event.title }))}</ul>
-          ${tasks.length > 6 ? html`<p class="small muted task-more">And ${tasks.length - 6} more on <a href="#work">My work</a> (Whole team).</p>` : ""}` : html`<p class="muted">Nothing to do for this event right now.</p>`}</div>
+        <div class="panel-head"><h2>To do for this event</h2><span class="small muted">${eventTasks.length}</span></div>
+        ${eventTasks.length ? html`<ul class="tasks tasks-tight">${eventTasks.slice(0, 3).map((t) => taskRow(t, { inEvent: event.title, compact: true }))}</ul>
+          ${eventTasks.length > 3 ? html`<p class="small muted task-more">And ${eventTasks.length - 3} more on <a href="#work">My work</a> (Whole team).</p>` : ""}` : html`<div class="panel-body"><p class="muted">Nothing to do for this event right now.</p></div>`}
       </section>` : ""}
     </div>
-    <section class="panel">
-      <div class="panel-head"><h2 id="pipeline">Companies <span class="h-count">${active.length}</span></h2>
-        ${can("head") ? html`<button type="button" class="btn btn-secondary" data-action="add-open" aria-expanded="false">+ Add company</button>` : ""}</div>
-      ${can("head") ? html`
-        <div class="add-box panel-body" hidden>
-          <div class="grid-form" data-add-company="${event.slug}">
-            <label>Company <input type="text" list="library-list" data-field="domain" placeholder="Type a name or domain" autocomplete="off"></label>
-            <datalist id="library-list">${library.filter((c) => !onEvent.has(c.domain)).map((c) => html`<option value="${c.domain}">${c.name}</option>`)}</datalist>
-            <label><span>Why they fit <span class="muted">(optional, Claude reads it)</span></span><input type="text" data-field="why_fit" maxlength="800"></label>
-            <div style="align-self:end"><button type="button" class="btn btn-primary" data-action="add-company">Add to this event</button> <span data-msg></span></div>
+    <div class="list-detail">
+      <section class="panel">
+        <div class="panel-head"><h2 id="pipeline">Companies <span class="h-count">${active.length}</span></h2>
+          ${can("head") ? html`<button type="button" class="btn btn-secondary" data-action="add-open" aria-expanded="false">+ Add company</button>` : ""}</div>
+        ${can("head") ? html`
+          <div class="add-box panel-body" hidden>
+            <div class="grid-form" data-add-company="${event.slug}">
+              <label>Company <input type="text" list="library-list" data-field="domain" placeholder="Type a name or domain" autocomplete="off"></label>
+              <datalist id="library-list">${library.filter((c) => !onEvent.has(c.domain)).map((c) => html`<option value="${c.domain}">${c.name}</option>`)}</datalist>
+              <label><span>Why they fit <span class="muted">(optional, Claude reads it)</span></span><input type="text" data-field="why_fit" maxlength="800"></label>
+              <div style="align-self:end"><button type="button" class="btn btn-primary" data-action="add-company">Add to this event</button> <span data-msg></span></div>
+            </div>
+            <p class="small muted">After adding, its page lists what's still missing with the Claude command for each. Not in the list? ${can("admin") ? html`Add it on the <a href="#library">Companies</a> page` : "An admin can add it on the Companies page"}, or ask Claude for a prospect list (<code>/prospect-list</code>).</p>
+          </div>` : ""}
+        ${prospects.length ? html`
+          <div class="list-tools">
+            <input type="search" id="pipe-search" placeholder="Search company or sector" aria-label="Search companies">
+            <div class="fchips" role="group" aria-label="Quick filters">
+              ${chip("all", "All", active.length)}
+              ${chip("deck_needed", "Needs a deck", active.filter(PIPE_TESTS.deck_needed).length)}
+              ${followIds.size ? chip("follow", "Follow up", active.filter(PIPE_TESTS.follow).length) : ""}
+              ${stages.won ? chip("stage:won", "Won", stages.won) : ""}
+              ${can("member") ? chip("mine", "Mine", active.filter(PIPE_TESTS.mine).length) : ""}
+              ${active.some(PIPE_TESTS.missing) ? chip("missing", "Missing something", active.filter(PIPE_TESTS.missing).length) : ""}
+              ${removed ? chip("removed", "Removed", removed) : ""}
+            </div>
           </div>
-          <p class="small muted">After adding, its page lists what's still missing (fact sheet, angle, deck) with the Claude command for each. Not in the list? ${can("admin") ? html`Add it on the <a href="#library">Companies</a> page` : "An admin can add it on the Companies page"}, or ask Claude for a prospect list (<code>/prospect-list</code>).</p>
-        </div>` : ""}
-      <div class="panel-body">
-      ${prospects.length ? html`
-        <div class="toolbar-row">
-          <input type="search" id="pipe-search" placeholder="Search company or sector" aria-label="Search companies">
-          <div class="fchips" role="group" aria-label="Quick filters">
-            ${chip("all", "All", active.length)}
-            ${chip("mine", "Mine", active.filter(PIPE_TESTS.mine).length)}
-            ${chip("missing", "Missing something", active.filter(PIPE_TESTS.missing).length)}
-            ${removed ? chip("removed", "Removed", removed) : ""}
+          <div class="ptable" role="table" aria-label="Companies on ${event.title}">
+            <div class="prow prow-head" role="row"><span role="columnheader">Company</span><span role="columnheader">Stage</span><span role="columnheader">Progress</span><span role="columnheader">Owner</span><span role="columnheader">Last contact</span></div>
+            <div id="pipe-rows">${prospects.map(prospectRow)}</div>
           </div>
-          <label class="select-label">More <select id="pipe-filter" aria-label="Show companies">${pipeOptions(prospects)}</select></label>
-        </div>
-        <div class="p-head p-cols-head" aria-hidden="true"><span>Company</span><span>Stage</span><span>Interest</span><span>Deck</span><span>Owner</span></div>
-        <div id="pipe-rows">${prospects.map(prospectRow)}</div>
-        <p class="empty" id="pipe-none" hidden>No companies match. <button type="button" class="btn-link" data-action="pipe-reset">Show all</button></p>`
-      : html`<div class="empty-state"><p>No companies yet. Ask Claude for a prospect list${can("head") ? ", or add one by hand" : ""}.</p>
-          <button type="button" class="btn btn-secondary" data-action="copy-text" data-text="/prospect-list for ${event.slug}">Copy /prospect-list</button></div>`}
+          <p class="empty" id="pipe-none" hidden>No companies match. <button type="button" class="btn-link" data-action="pipe-reset">Show all</button></p>`
+        : html`<div class="panel-body empty-state"><p>No companies yet. Ask Claude for a prospect list${can("head") ? ", or add one by hand" : ""}.</p>
+            <button type="button" class="btn btn-secondary" data-action="copy-text" data-text="/prospect-list for ${event.slug}">Copy /prospect-list</button></div>`}
+      </section>
+      <aside class="panel pipe-detail" id="pipe-detail" aria-live="polite">${sel ? detailPanel(sel) : html`<div class="panel-body"><p class="muted">Pick a company to see it here.</p></div>`}</aside>
+    </div>`;
+}
+
+let eventTasks = [];
+let followIds = new Set();
+const stepText = (s) => s.key === "prospects" ? html`${s.done ? "✓ " : ""}${s.value === "None yet" ? "No companies" : `${s.value} companies`}`
+  : ["sheets", "decks"].includes(s.key) ? html`${s.done ? "✓ " : ""}${s.label} ${s.value.replace(" of ", "/")}`
+  : html`${s.done ? "✓ " : "• "}${s.label}`;
+
+/** How far along a company is, as a share of the way to Won. */
+const progress = (p) => p.stage === "won" ? 1 : p.stage === "lost" ? 0 : (STAGES.indexOf(p.stage) + 1) / 5;
+const daysSince = (d) => d ? Math.max(0, Math.round((Date.now() - new Date(d)) / 86400000)) : null;
+
+/** The selected company, beside the list: what's next, angle, deck, last update, stage and interest. */
+export function detailPanel(p) {
+  const task = eventTasks.find((t) => t.key.endsWith(`:${p.id}`));
+  const editable = can("head") || p.owner_email === S.me.email;
+  const save = `prospect:${p.id}`;
+  const full = `#event/${encodeURIComponent(pipeline.event.slug)}/${encodeURIComponent(p.domain)}`;
+  const u = p.updates?.[0];
+  const sub = [p.deck_sent_on ? `Deck sent ${shortDay(p.deck_sent_on)}` : STAGE_LABEL[p.stage], p.owner_email ? `owner ${ownerName(p.owner_email)}` : "no owner"].join(" · ");
+  return html`
+    <div class="panel-head"><div><h2 dir="auto">${p.company}</h2><p class="small muted">${sub}</p></div><a class="small" href="${full}">Full page →</a></div>
+    <div class="panel-body detail-body">
+      ${p.removed_at ? html`<p class="banner banner-grey">Removed ${day(p.removed_at)}${p.removed_reason ? `: ${p.removed_reason}` : ""}.</p>`
+        : task ? html`<p class="next-step"><strong>Next:</strong> ${task.title}. ${task.sub.split(" · ")[0]}</p>`
+        : p.missing?.length ? html`<p class="next-step"><strong>Next:</strong> missing ${p.missing.map((m) => m.label.toLowerCase()).join(", ")}.</p>` : ""}
+      <dl class="detail-dl">
+        <dt>Angle</dt><dd dir="auto">${p.angle || html`<span class="muted">Not written yet.</span>`}</dd>
+        <dt>Deck</dt><dd>${deckCell(p)}</dd>
+        <dt>Last update</dt><dd dir="auto">${u ? html`${shortDay(u.happened_on ?? u.created_at)}: ${u.summary.length > 140 ? `${u.summary.slice(0, 140)}…` : u.summary}` : html`<span class="muted">Nothing logged yet.</span>`}</dd>
+      </dl>
+      ${p.removed_at ? "" : html`
+      <div class="detail-edit">
+        <label><span class="field-h">Stage</span>${cfSelect(p.stage, { save, field: "stage", label: "Stage", options: STAGES.map((s) => [s, STAGE_LABEL[s]]), editable })}</label>
+        <label><span class="field-h">Interested?</span>${cfSelect(p.interest ?? "unknown", { save, field: "interest", label: "Are they interested?", options: INTERESTS.map((i) => [i, INTEREST_LABEL[i]]), editable })}</label>
       </div>
-    </section>
-    <section class="panel">
-      <div class="panel-head"><h2>Draft history</h2></div>
-      <div class="panel-body" data-history="${event.slug}"><button type="button" class="btn btn-ghost" data-action="history" data-slug="${event.slug}">Show every draft for this event</button></div>
-    </section>`;
+      ${can("member") ? html`<p class="row-actions"><a class="btn btn-secondary" href="${full}">Log update</a></p>` : ""}`}
+    </div>`;
 }
 
 export const deckState = (p) => p.deck_sent_on ? "sent" : p.deck_url ? "ready" : p.deck ? "approved" : p.deck_pending ? "pending" : "none";
@@ -149,6 +189,8 @@ export const PIPE_TESTS = {
   nosheet: (p) => !p.has_fact_sheet,
   suggested: (p) => Boolean(p.proposed_stage),
   missing: (p) => (p.missing?.length ?? 0) > 0,
+  deck_needed: (p) => !p.deck_url && p.stage !== "won" && p.stage !== "lost",
+  follow: (p) => followIds.has(p.id),
 };
 export function pipeTest(f) {
   if (f === "removed") return (p) => Boolean(p.removed_at);
@@ -184,7 +226,7 @@ export function applyPipelineFilter() {
   const test = pipeTest(filters.pipe);
   const byId = new Map((pipeline?.prospects ?? []).map((p) => [p.id, p]));
   let shown = 0;
-  for (const row of app.querySelectorAll("#pipe-rows [data-prospect]")) {
+  for (const row of app.querySelectorAll("#pipe-rows .prow")) {
     const p = byId.get(row.dataset.prospect);
     row.hidden = !(p && test(p) && (!q || row.dataset.text.includes(q)));
     if (!row.hidden) shown++;
@@ -209,16 +251,19 @@ export function deckCell(p) {
 }
 export const interestChip = (i) => i && i !== "unknown" ? html`<span class="chip ${INTEREST_CHIP[i] ?? ""}">${INTEREST_LABEL[i]}</span>` : html`<span class="muted">—</span>`;
 
-// One company in the list. The whole row opens its page; the deck link stays its own link.
+// One company in the list. Clicking it shows it beside the list (on phones: opens its page).
 export function prospectRow(p) {
   const n = p.missing?.length ?? 0;
+  const late = followIds.has(p.id) ? daysSince(p.last_contact) : null;
+  const pct = Math.round(progress(p) * 100);
   return html`
-    <div class="p-row p-head ${p.removed_at ? "is-removed" : ""}" data-prospect="${p.id}" data-domain="${p.domain}" data-text="${`${p.company} ${p.sector} ${p.domain}`.toLowerCase()}">
-      <span class="p-company"><a class="row-link" href="#event/${encodeURIComponent(pipeline.event.slug)}/${encodeURIComponent(p.domain)}"><strong dir="auto">${p.company}</strong></a><span class="small muted"> ${p.sector}${p.fit_score ? html` · <span title="How well they fit, out of 5">fit ${p.fit_score}/5</span>` : ""}</span>${p.package_fit ? html` <span class="chip">${p.package_fit}</span>` : ""}</span>
-      <span class="p-stage">${p.removed_at ? html`<span class="chip grey">Removed</span>` : html`<span class="chip stage-${p.stage}">${STAGE_LABEL[p.stage]}</span>`}${p.proposed_stage && !p.removed_at ? html` <span class="chip gold" title="Claude suggests this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}${n && !p.removed_at ? html` <span class="chip gold" title="${p.missing.map((m) => m.label).join(", ")}">${n} missing</span>` : ""}</span>
-      <span class="p-interest">${interestChip(p.interest)}</span>
-      <span class="p-deck">${deckCell(p)}</span>
-      <span class="small ${p.owner_email ? "" : "muted"} p-owner">${p.owner_email ? ownerName(p.owner_email) : "No owner"}</span>
+    <div class="prow ${p.removed_at ? "is-removed" : ""} ${p.domain === filters.pipeSel ? "is-selected" : ""}" role="row" data-prospect="${p.id}" data-domain="${p.domain}" data-text="${`${p.company} ${p.sector} ${p.domain}`.toLowerCase()}">
+      <span class="p-company" role="cell"><button type="button" class="row-btn" data-action="pipe-select" data-domain="${p.domain}" dir="auto">${p.company}</button>
+        <span class="small muted">${[p.sector, p.package_fit].filter(Boolean).join(" · ")}</span></span>
+      <span role="cell">${p.removed_at ? html`<span class="chip grey">Removed</span>` : html`<span class="chip stage-${p.stage}">${STAGE_LABEL[p.stage]}</span>`}${late !== null && !p.removed_at ? html` <span class="chip red" title="No reply for ${late} days">${late} d</span>` : ""}${p.proposed_stage && !p.removed_at ? html` <span class="chip gold" title="Claude suggests this from a logged update">→ ${STAGE_LABEL[p.proposed_stage]}?</span>` : ""}${n && !p.removed_at ? html` <span class="chip gold" title="${p.missing.map((m) => m.label).join(", ")}">${n} missing</span>` : ""}</span>
+      <span role="cell"><span class="pbar ${p.stage === "won" ? "won" : ""}" role="img" aria-label="${pct}% of the way to won"><i style="width:${pct}%"></i></span></span>
+      <span role="cell" class="small ${p.owner_email ? "" : "muted"}">${p.owner_email ? ownerName(p.owner_email) : "No owner"}</span>
+      <span role="cell" class="small">${p.last_contact ? shortDay(p.last_contact) : html`<span class="muted">—</span>`}</span>
     </div>`;
 }
 
@@ -281,6 +326,19 @@ export const handlers = {
     el.setAttribute("aria-expanded", String(open));
   },
   "pipe-chip": (el) => { filters.pipe = el.dataset.value; applyPipelineFilter(); },
+  "pipe-select": (el) => {
+    const p = pipeline.prospects.find((x) => x.domain === el.dataset.domain);
+    if (!p) return;
+    if (matchMedia("(max-width: 899px)").matches) { location.hash = `#event/${encodeURIComponent(pipeline.event.slug)}/${encodeURIComponent(p.domain)}`; return; }
+    filters.pipeSel = p.domain;
+    for (const r of app.querySelectorAll("#pipe-rows .prow")) r.classList.toggle("is-selected", r.dataset.domain === p.domain);
+    set(document.getElementById("pipe-detail"), detailPanel(p));
+  },
+  "settings-open": (el) => {
+    const box = app.querySelector(".settings-box");
+    box.hidden = !box.hidden;
+    el.setAttribute("aria-expanded", String(!box.hidden));
+  },
   "add-open": (el) => {
     const box = app.querySelector(".add-box");
     box.hidden = !box.hidden;

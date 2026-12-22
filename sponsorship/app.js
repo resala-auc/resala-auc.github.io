@@ -10,6 +10,8 @@
 //
 // This file only wires the buttons: one delegated listener for the whole page.
 import { alertBox, app, filters, flash, setRenderer } from "./js/core.js";
+import { initFields } from "./js/fields.js";
+import { initSearch } from "./js/search.js";
 import { handlers as shellHandlers, renderPage } from "./js/shell.js";
 import { editorMsg, handlers as editHandlers, isEditing, redrawFields } from "./js/edit.js";
 import { applyDraftFilter, handlers as inboxHandlers, updatePicked } from "./js/pages/inbox.js";
@@ -61,7 +63,7 @@ app.addEventListener("change", (event) => {
   else if (t.id === "lib-sector") setLibSector(t.value);
   else if (t.id === "pick-person") pickPersonChanged(t);
   else if (t.id === "pick-all") {
-    for (const box of app.querySelectorAll("#draft-list [data-draft]:not([hidden]) [data-pick]")) box.checked = t.checked;
+    for (const box of app.querySelectorAll("#draft-rows .drow:not([hidden]) [data-pick]")) box.checked = t.checked;
     updatePicked();
   } else if (t.matches("[data-pick]")) updatePicked();
 });
@@ -70,5 +72,7 @@ app.addEventListener("input", (event) => {
   if (event.target.id === "lib-filter") return applyLibFilter();
 });
 
+initFields();
+initSearch();
 setRenderer(renderPage);
 renderPage();

@@ -1382,9 +1382,23 @@ Deno.test({ name: "People: old contacts copied once, add / pick / remove / Undo,
   const vpage = await portal(viewer, "company", { domain: "cibeg.com" });
   assert(!("people" in vpage.body) && !JSON.stringify(vpage.body).includes("Hany"));
 
-  // PRIVACY: nothing Claude can call returns a person's details.
+  // Timeline notes typed in the portal: members add them, viewers can't, the event page shows them to members only.
+  const [cibP] = await sql`select p.id from sp_prospects p join sp_companies c on c.id = p.company_id
+                           where c.domain = 'cibeg.com' and p.event_id = ${event.id}`;
+  assertEquals((await portal(viewer, "note_add", { id: cibP.id, text: "Called Hany, wants the logo big" })).status, 403);
+  assertEquals((await portal(member, "note_add", { id: cibP.id, text: "" })).status, 400);
+  assertEquals((await portal(member, "note_add", { id: cibP.id, text: "Called Hany, wants the logo big", happened_on: "2026-12-20" })).status, 200);
+  const [lc] = await sql`select last_contact::text from sp_prospects where id = ${cibP.id}`;
+  assert(lc.last_contact >= "2026-12-20", lc.last_contact);
+  const mp = await portal(member, "pipeline", { event_slug: slug });
+  const mine = mp.body.prospects.find((p: { domain: string }) => p.domain === "cibeg.com");
+  assertEquals([mine.updates[0].summary, mine.updates[0].private], ["Called Hany, wants the logo big", true]);
+  assert(!JSON.stringify((await portal(viewer, "pipeline", { event_slug: slug })).body).includes("wants the logo big"));
+  assert(!JSON.stringify((await portal(member, "work", { scope: "team" })).body).includes("wants the logo big"));
+
+  // PRIVACY: nothing Claude can call returns a person's details or a portal note.
   await sql`update sp_events set brief = ${sql.json(brief)} where id = ${event.id}`;
-  const secrets = ["hany@cib.com", "0122 333 4444", "Hany", "Mona@BM.com", "Mona Adel", "0100 111 2222", "Karim", "private note"];
+  const secrets = ["hany@cib.com", "0122 333 4444", "Hany", "Mona@BM.com", "Mona Adel", "0100 111 2222", "Karim", "private note", "wants the logo big"];
   const listed = await mcp(token, "tools/list");
   const names = listed.body.result.tools.map((t: { name: string }) => t.name).filter((n: string) => /^(get|list|whoami)/.test(n));
   for (const name of names) {

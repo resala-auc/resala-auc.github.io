@@ -52,7 +52,7 @@ export async function loadMirror(sql: Sql): Promise<Tabs> {
     join sp_events e on e.id = p.event_id and not e.archived
     join sp_companies c on c.id = p.company_id
     left join lateral (select next_step, next_step_date from sp_updates x
-                       where x.prospect_id = p.id order by happened_on desc, created_at desc limit 1) u on true
+                       where x.prospect_id = p.id and not x.private order by happened_on desc, created_at desc limit 1) u on true
     where p.removed_at is null
     order by e.created_at desc, p.fit_score desc nulls last, c.name`;
   const companies = await sql`

@@ -68,7 +68,7 @@ export async function work(sql: Sql, caller: Caller, scope: "mine" | "team") {
            exists(select 1 from sp_drafts d where d.event_id = p.event_id and d.company_id = c.id
                     and d.kind = 'personalized_deck' and d.status = 'awaiting_approval') as deck_pending,
            (select json_build_object('id', u.id, 'next_step', u.next_step, 'next_step_date', u.next_step_date::text)
-              from sp_updates u where u.prospect_id = p.id
+              from sp_updates u where u.prospect_id = p.id and not u.private
               order by u.happened_on desc, u.created_at desc limit 1) as latest_update
     from sp_prospects p join sp_companies c on c.id = p.company_id
     where p.event_id = any(${eventIds}) and p.removed_at is null` : [];

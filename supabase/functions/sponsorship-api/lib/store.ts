@@ -40,7 +40,7 @@ export async function getEvent(sql: Sql, slug: string): Promise<Row> {
     left join lateral (select verified_at, stale_after from sp_fact_sheets f
                        where f.company_id = c.id order by verified_at desc limit 1) fs on true
     left join lateral (select summary, next_step, next_step_date, happened_on from sp_updates x
-                       where x.prospect_id = p.id order by happened_on desc, created_at desc limit 1) u on true
+                       where x.prospect_id = p.id and not x.private order by happened_on desc, created_at desc limit 1) u on true
     where p.event_id = ${event.id} and p.removed_at is null
     order by p.fit_score desc nulls last, c.name`;
   return {
@@ -67,7 +67,7 @@ export async function getProspect(sql: Sql, slug: string, domain: string): Promi
   if (!prospect) throw new InputError(`${key} is not an approved prospect for "${event.slug}" (or a Head removed it from the event). Use get_event to see the list.`);
   const updates = await sql`
     select summary, next_step, next_step_date::text, proposed_stage, details, happened_on::text, author_email
-    from sp_updates where prospect_id = ${prospect.id}
+    from sp_updates where prospect_id = ${prospect.id} and not private
     order by happened_on desc, created_at desc limit 30`;
   const { id: _id, ...rest } = prospect;
   return {

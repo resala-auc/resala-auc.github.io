@@ -1,6 +1,7 @@
 // People at a company: typed by the team, kept in the portal, never sent to Claude.
 // Shared by the company page and the company-on-an-event page.
 import { app, call, can, day, flash, html, ownerName, render, set } from "./core.js";
+import { cf } from "./fields.js";
 
 const initials = (p) => (p.name || p.email || p.phone || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 
@@ -24,25 +25,30 @@ export function personForm(person, { domain = "", prospectId = "", cancel = true
     </div>`;
 }
 
-/** One person, with Copy email, Change, Make main contact and (Heads) Remove. */
+/** One person. Name, role, email, phone and notes are click-to-change (members);
+ * Copy email, Make main contact and (Heads) Remove sit beside. */
 export function personCard(p, domain) {
-  const contact = [p.email, p.phone].filter(Boolean);
+  const save = `person:${p.id}`;
+  const editable = can("member");
+  const rec = JSON.stringify({ name: p.name ?? "", role: p.role ?? "", email: p.email ?? "", phone: p.phone ?? "", notes: p.notes ?? "", is_main: Boolean(p.is_main) });
   return html`
-    <li class="person" data-person="${p.id}">
+    <li class="person" data-person="${p.id}" data-person-rec="${rec}">
       <span class="avatar" aria-hidden="true">${initials(p)}</span>
       <div class="person-text">
-        <div><strong dir="auto">${p.name || p.email || p.phone}</strong>${p.is_main ? html` <span class="chip gold">Main contact</span>` : ""}</div>
-        ${p.role ? html`<div class="small muted">${p.role}</div>` : ""}
-        ${contact.length ? html`<div class="person-contact">${p.email ? html`<a href="mailto:${p.email}">${p.email}</a>` : ""}${p.email && p.phone ? " · " : ""}${p.phone ? html`<a href="tel:${p.phone.replace(/[^\d+]/g, "")}">${p.phone}</a>` : ""}</div>` : ""}
-        ${p.notes ? html`<p class="small person-notes" dir="auto">${p.notes}</p>` : ""}
+        <div><strong dir="auto">${cf(p.name, { save, field: "name", label: "name", placeholder: "Add a name", editable })}</strong>${p.is_main ? html` <span class="chip gold">Main contact</span>` : ""}</div>
+        <div class="small muted">${cf(p.role, { save, field: "role", label: "role", placeholder: "Add a role", editable })}</div>
+        <div class="person-contact">${cf(p.email, { save, field: "email", kind: "email", label: "email", placeholder: "Add an email", editable })} · ${cf(p.phone, { save, field: "phone", label: "phone", placeholder: "Add a phone", editable })}</div>
+        <p class="small person-notes" dir="auto">${cf(p.notes, { save, field: "notes", kind: "textarea", label: "notes about this person", placeholder: "Add a note", editable })}</p>
         <div class="small muted">Added${p.added_by ? ` by ${ownerName(p.added_by)}` : ""}${p.created_at ? ` · ${day(p.created_at)}` : ""}</div>
         <div class="person-edit" hidden>${personForm(p, { domain })}</div>
       </div>
       <div class="person-actions">
         ${p.email ? html`<button type="button" class="btn btn-secondary btn-sm" data-action="copy-text" data-text="${p.email}">Copy email</button>` : ""}
-        <button type="button" class="btn btn-ghost btn-sm" data-action="person-edit">Change</button>
-        ${!p.is_main ? html`<button type="button" class="btn btn-ghost btn-sm" data-action="person-main" data-id="${p.id}">Make main contact</button>` : ""}
-        ${can("head") ? html`<button type="button" class="btn btn-ghost btn-sm danger" data-action="person-remove" data-id="${p.id}" data-name="${p.name || p.email || p.phone}">Remove</button>` : ""}
+        ${editable && (!p.is_main || can("head")) ? html`<details class="more-menu"><summary class="btn btn-ghost btn-sm" aria-label="More for ${p.name || p.email || p.phone}">⋯</summary>
+          <div class="menu">
+            ${!p.is_main ? html`<button type="button" class="btn-link" data-action="person-main" data-id="${p.id}">Make main contact</button>` : ""}
+            ${can("head") ? html`<button type="button" class="btn-link danger" data-action="person-remove" data-id="${p.id}" data-name="${p.name || p.email || p.phone}">Remove</button>` : ""}
+          </div></details>` : ""}
       </div>
     </li>`;
 }
@@ -91,9 +97,8 @@ export const handlers = {
     setTimeout(render, 500);
   },
   "person-main": async (el) => {
-    const card = el.closest("[data-person]");
-    const p = readForm(card.querySelector("[data-person-form]"));
-    await call("person_save", { id: el.dataset.id, ...p, is_main: true });
+    const rec = JSON.parse(el.closest("[data-person-rec]").dataset.personRec);
+    await call("person_save", { id: el.dataset.id, ...rec, is_main: true });
     render();
   },
   "person-remove": async (el) => {

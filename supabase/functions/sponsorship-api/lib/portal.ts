@@ -186,9 +186,12 @@ export async function handle(
                  (select coalesce(json_agg(json_build_object('id', pp.id, 'name', pp.name, 'role', pp.role, 'email', pp.email,
                           'phone', pp.phone, 'is_main', pp.is_main) order by pp.is_main desc, pp.created_at), '[]'::json)
                     from sp_people pp where pp.company_id = c.id and pp.removed_at is null) as people,` : sql``}
+               (select coalesce(json_agg(json_build_object('slug', e2.slug, 'title', e2.title, 'stage', p2.stage) order by e2.created_at desc), '[]'::json)
+                  from sp_prospects p2 join sp_events e2 on e2.id = p2.event_id
+                  where p2.company_id = c.id and p2.event_id <> p.event_id and p2.removed_at is null) as also_in,
                (select coalesce(json_agg(u order by u.created_at desc), '[]'::json) from (
-                  select summary, next_step, next_step_date, proposed_stage, author_email, created_at, happened_on, details
-                  from sp_updates x where x.prospect_id = p.id order by happened_on desc, created_at desc limit 10) u) as updates
+                  select summary, next_step, next_step_date, proposed_stage, author_email, created_at, happened_on, details, private
+                  from sp_updates x where x.prospect_id = p.id and (not x.private or ${showContacts}) order by happened_on desc, created_at desc limit 10) u) as updates
         from sp_prospects p join sp_companies c on c.id = p.company_id
         where p.event_id = ${event.id}
         order by p.fit_score desc nulls last, c.name`;
@@ -201,6 +204,24 @@ export async function handle(
     }
     case "prospect_update":
       return await updateProspect(sql, caller, body);
+    case "note_add": {
+      // "What happened?" on a company's timeline. Private: stays in the portal, Claude never sees it.
+      requireRole(caller, "member", "add notes");
+      const input = parse(z.object({ id: Id, text: z.string().trim().min(1).max(5000), happened_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }), body);
+      return await sql.begin(async (tx: Tx) => {
+        const [p] = await tx`select id from sp_prospects where id = ${input.id} and removed_at is null for update`;
+        if (!p) throw new InputError("That company isn't on the event any more. Reload the page.");
+        const on = input.happened_on ?? null;
+        await tx`
+          insert into sp_updates (prospect_id, author_email, summary, happened_on, private)
+          values (${input.id}, ${caller.email}, ${input.text}, coalesce(${on}::date, (now() at time zone 'Africa/Cairo')::date), true)`;
+        await tx`
+          update sp_prospects set updated_at = now(),
+            last_contact = greatest(last_contact, coalesce(${on}::date, (now() at time zone 'Africa/Cairo')::date))
+          where id = ${input.id}`;
+        return { saved: true, message: "Added to the timeline. It stays in the portal; Claude doesn't see it." };
+      });
+    }
     case "prospect_remove": {
       // Off this event only: kept with who, when and why, so it can be restored.
       requireRole(caller, "head", "remove companies from an event");

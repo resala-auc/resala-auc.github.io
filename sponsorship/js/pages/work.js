@@ -10,7 +10,7 @@ const RULE_ICON = { approve: "✓", follow_up: "!", next_step: "→", send_deck:
 const GROUP_LABEL = { overdue: "Overdue", today: "Today", week: "This week" };
 
 /** The button that fixes a to-do: Review in Approvals, Copy a Claude command, or Open the company. */
-function fixButton(t) {
+export function fixButton(t) {
   if (t.rule === "approve") return html`<a class="btn btn-primary btn-sm" href="#inbox">Review</a>`;
   if (t.rule === "send_deck") return html`<button type="button" class="btn btn-secondary btn-sm" data-action="task-mark-sent" data-id="${t.key.split(":")[1]}">Mark sent</button>`;
   const label = t.rule === "follow_up" || t.rule === "next_step" ? "Log update" : "Copy ask";

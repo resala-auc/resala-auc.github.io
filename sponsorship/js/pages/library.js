@@ -59,7 +59,7 @@ export async function viewLibrary() {
       sub: "Every company we know, with the people we talk to there. Shared across events.",
       actions: can("admin") ? html`<button type="button" class="btn btn-primary" data-action="lib-add-open" aria-expanded="false">+ Add company</button>` : "",
     })}
-    <div class="stats">
+    <div class="stats inline-stats">
       <div class="stat"><b>${rows.length}</b><span>companies</span></div>
       <div class="stat"><b>${total.contact}</b><span>with a contact</span></div>
       <div class="stat"><b>${total.sponsored}</b><span>ever sponsored</span></div>
