@@ -119,9 +119,9 @@ Approved layouts: `~/.gstack/projects/resala-auc-resala-auc.github.io/designs/po
 The one screen people see before the work starts; its job is to make a volunteer feel proud and ready to keep going. Approved direction: "Statement" (mockup A, `~/.gstack/projects/resala-auc-resala-auc.github.io/designs/signin-20261222/variant-A.png`).
 - **Layout:** split screen. Left about 46% (min 380px) is a `--navy-deep` brand panel, content vertically centred, padding 48px x clamp(28px, 5vw, 72px). Right is `--page` cream with the sign-in card centred, max 460px wide. Under 900px the navy panel stacks on top (padding 32/20px) and the card follows straight after, no empty gap.
 - **Brand panel, top to bottom:** the round Resala AUC logo (`assets/resala-logo.png`, 96px; 72px on phones), then the statement block. Nothing else: the H1 "Resala Sponsorship" stays for screen readers only (visually hidden).
-- **Statement block:** 3px `--sky` left rule, 22px gap (16px on phones). The statement is Source Serif 4 700, 40px/1.22 (27px on phones), white, with the key phrase "The secret is to keep knocking" in `--sky`.
-- **Words:** "We knock on doors without knowing what is behind them. The secret is to keep knocking, with the same spirit every time." Change only with the team's agreement; it is the page's message.
-- **Sign-in card:** standard portal card. "Sign in", one sentence on whose Google account to use, Google's pill button (260px), then a centred muted help line ("Trouble signing in? Ask the President to add you to the team."), then the error/status line.
+- **Statement block:** 3px `--sky` left rule, 22px gap (16px on phones). The statement is Source Serif 4 700, 40px/1.22 (27px on phones), white, with the closing call "Keep knocking." in `--sky`.
+- **Words:** "Behind every closed door is a yes we haven't heard yet. Keep knocking." Change only with the team's agreement; it is the page's message.
+- **Sign-in card:** standard portal card. "Sign in", Google's pill button (260px), then a centred muted help line ("Trouble signing in? Ask the Admin circle to add you to the team."), then the error/status line. No description line (only when Claude is connecting: one line saying it will ask to allow Claude).
 - **Not here:** no gold (nothing needs the user yet), no photos, no gradients, no door or illustration art (considered in mockup B, not chosen).
 
 ## Motion
@@ -138,6 +138,7 @@ The one screen people see before the work starts; its job is to make a volunteer
 ## Decisions Log
 | Date | Decision | Rationale |
 |------|----------|-----------|
+| 2026-12-22 | Statement changed to "Behind every closed door is a yes we haven't heard yet. Keep knocking."; card description removed; help line points to the Admin circle | User wanted a stronger line and a lighter card |
 | 2026-12-22 | Sign-in panel trimmed to the Resala logo and the statement only | User found the label, why-line and description too much; the quote carries the page alone |
 | 2026-12-22 | Design system created by /design-consultation | Keep the website's navy/gold/cream brand, refined for an ERP-style work tool |
 | 2026-12-22 | Follow the website brand, not the Canva kit | Every live page uses navy #0c2c80 + gold + Source Sans 3; the portal should match |
