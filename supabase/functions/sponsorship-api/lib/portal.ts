@@ -39,7 +39,7 @@ function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
 export async function signin(sql: Sql, env: PortalEnv, body: Row) {
   const google = await verifyGoogleIdToken(String(body.credential ?? ""), env.googleClientId);
   const caller = await callerByEmail(sql, google.email, "portal");
-  if (!caller) throw new AuthError(`${google.email} is not on the sponsorship team. Ask the President to add you.`);
+  if (!caller) throw new AuthError(`${google.email} is not on the sponsorship team. Ask the Admin circle to add you.`);
   if (!caller.name && google.name) {
     await sql`update sp_users set name = ${google.name} where email = ${caller.email}`;
     caller.name = google.name;
