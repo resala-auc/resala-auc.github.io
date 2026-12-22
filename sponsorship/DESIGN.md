@@ -21,7 +21,7 @@ Approved layouts: `~/.gstack/projects/resala-auc-resala-auc.github.io/designs/po
 - **Icons:** Simple line SVG icons (1.8px stroke, 17–20px). No emoji in the interface.
 
 ## Typography
-- **Page titles / greeting:** Source Serif 4, 700. Only page titles (H1) and the My work greeting. Nowhere else.
+- **Page titles / greeting:** Source Serif 4, 700. Only page titles (H1), the My work greeting, and the sign-in statement (see Sign-in page). Nowhere else.
 - **Everything else (body, UI, labels, tables, buttons):** Source Sans 3, 400 / 600 / 700.
 - **Arabic:** IBM Plex Sans Arabic, 400 / 600, as the fallback in the sans stack so Arabic names and notes render properly. Arabic text runs get `dir="auto"`.
 - **Numbers:** `font-variant-numeric: tabular-nums` on tables, money, dates and counts so figures line up.
@@ -115,6 +115,15 @@ Approved layouts: `~/.gstack/projects/resala-auc-resala-auc.github.io/designs/po
 - **Empty states:** one plain sentence on what goes here, plus the single action that fills it.
 - **Loading:** skeleton rows in `--surface-2`; never a full-page spinner.
 
+## Sign-in page
+The one screen people see before the work starts; its job is to make a volunteer feel proud and ready to keep going. Approved direction: "Statement" (mockup A, `~/.gstack/projects/resala-auc-resala-auc.github.io/designs/signin-20261222/variant-A.png`).
+- **Layout:** split screen. Left about 46% (min 380px) is a `--navy-deep` brand panel, content vertically centred, padding 48px x clamp(28px, 5vw, 72px). Right is `--page` cream with the sign-in card centred, max 460px wide. Under 900px the navy panel stacks on top (padding 32/20px) and the card follows straight after, no empty gap.
+- **Brand panel, top to bottom:** bird (44px, white) + "Resala AUC" (15px/600, white 85%); the H1 "Resala Sponsorship" as a small label (15px/600, uppercase, +0.08em, white 70%); the statement block; one line on what the portal does (14px, white 62%).
+- **Statement block:** 3px `--sky` left rule, 22px gap (16px on phones). The statement is Source Serif 4 700, 40px/1.22 (27px on phones), white, with the key phrase "The secret is to keep knocking" in `--sky`. Below it the why-line (17px/1.55, white 82%): every ask is for the people our initiatives reach, never for ourselves, and the team's effort is appreciated.
+- **Words:** "We knock on doors without knowing what is behind them. The secret is to keep knocking, with the same spirit every time." Change only with the team's agreement; it is the page's message.
+- **Sign-in card:** standard portal card. "Sign in", one sentence on whose Google account to use, Google's pill button (260px), then a centred muted help line ("Trouble signing in? Ask the President to add you to the team."), then the error/status line.
+- **Not here:** no gold (nothing needs the user yet), no photos, no gradients, no door or illustration art (considered in mockup B, not chosen).
+
 ## Motion
 - **Approach:** Minimal-functional.
 - **Easing:** enter ease-out, exit ease-in.
@@ -135,3 +144,5 @@ Approved layouts: `~/.gstack/projects/resala-auc-resala-auc.github.io/designs/po
 | 2026-12-22 | Gold reserved for "needs you" | One learnable signal for what needs attention |
 | 2026-12-22 | Warm cream page background | Resala warmth instead of generic grey |
 | 2026-12-22 | IBM Plex Sans Arabic fallback | Arabic company names and notes rendered properly |
+| 2026-12-22 | Sign-in page: split navy "Statement" layout (mockup A) | Feeling "proud and motivated": the team's statement is the hero; same brand as inside the portal |
+| 2026-12-22 | Serif allowed for the sign-in statement | On that page the statement is the real headline, so it gets the title face; still nowhere else |

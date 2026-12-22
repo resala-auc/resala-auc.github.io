@@ -227,6 +227,7 @@ export async function renderSignIn() {
       <h2>Sign in</h2>
       <p>For the sponsorship team. Use the Google account the President added to the team.${connectRequest ? " Then you'll be asked to allow Claude to connect." : ""}</p>
       <div class="signin-box" id="gsi"></div>
+      <p class="signin-help">Trouble signing in? Ask the President to add you to the team.</p>
       <p id="signin-msg"></p>
     </div>`);
   const msg = document.getElementById("signin-msg");
