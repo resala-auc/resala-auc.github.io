@@ -39,15 +39,10 @@ code, kbd { font-family: var(--font-mono); font-size: .92em; }
 
 /* ---------- Sign-in (no shell) ---------- */
 .signin-brand { display: flex; flex-direction: column; justify-content: center; gap: 22px; padding: 48px clamp(28px, 5vw, 72px); background: var(--navy-deep); color: #fff; }
-.signin-mark { display: flex; align-items: center; gap: 10px; font-size: var(--fs-table); font-weight: 600; letter-spacing: .02em; color: rgba(255, 255, 255, .85); }
-.signin-mark img { width: 44px; height: auto; }
 .signin-brand h1 { margin: 0; font: 600 var(--fs-table)/1.2 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .7); }
 .signin-quote { margin: 0; padding-left: 22px; border-left: 3px solid var(--sky); max-width: 580px; display: flex; flex-direction: column; gap: 16px; }
-.signin-quote blockquote { margin: 0; }
-.signin-quote blockquote p { margin: 0; font: 700 40px/1.22 var(--font-serif); letter-spacing: -.005em; color: #fff; }
-.signin-quote blockquote em { font-style: normal; color: var(--sky); }
-.signin-quote figcaption { margin: 0; font-size: 17px; line-height: 1.55; color: rgba(255, 255, 255, .82); }
-.signin-what { margin: 0; max-width: 520px; font-size: var(--fs-meta); color: rgba(255, 255, 255, .7); }
+.signin-quote p { margin: 0; font: 700 40px/1.22 var(--font-serif); letter-spacing: -.005em; color: #fff; }
+.signin-quote em { font-style: normal; color: var(--sky); }
 body:not(.signed-in) { display: grid; grid-template-columns: minmax(380px, 46%) minmax(0, 1fr); min-height: 100vh; }
 body:not(.signed-in) .shell { display: flex; align-items: center; justify-content: center; }
 body:not(.signed-in) .main-col { width: 100%; }
@@ -56,7 +51,7 @@ body:not(.signed-in) .main-col { width: 100%; }
   body:not(.signed-in) .shell { display: block; min-height: 0; }
   body:not(.signed-in) .page { margin-top: 20px; }
   .signin-brand { padding: 32px 20px 28px; gap: 14px; }
-  .signin-quote blockquote p { font-size: 27px; }
+  .signin-quote p { font-size: 27px; }
   .signin-quote { padding-left: 16px; }
 }
 body.signed-in .signin-brand { display: none; }
@@ -740,3 +735,8 @@ body:not(.signed-in) .top-search { display: none; }
   .top-search { width: 40vw; flex: none; }
 }
 @media (max-width: 899px) { .rec-head + .meta-row { margin-top: 14px; } }
+
+/* Sign-in panel: the Resala logo and the statement, nothing else. */
+.signin-logo { width: 96px; height: 96px; display: block; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+@media (max-width: 899px) { .signin-logo { width: 72px; height: 72px; } }

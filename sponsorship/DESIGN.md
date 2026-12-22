@@ -118,8 +118,8 @@ Approved layouts: `~/.gstack/projects/resala-auc-resala-auc.github.io/designs/po
 ## Sign-in page
 The one screen people see before the work starts; its job is to make a volunteer feel proud and ready to keep going. Approved direction: "Statement" (mockup A, `~/.gstack/projects/resala-auc-resala-auc.github.io/designs/signin-20261222/variant-A.png`).
 - **Layout:** split screen. Left about 46% (min 380px) is a `--navy-deep` brand panel, content vertically centred, padding 48px x clamp(28px, 5vw, 72px). Right is `--page` cream with the sign-in card centred, max 460px wide. Under 900px the navy panel stacks on top (padding 32/20px) and the card follows straight after, no empty gap.
-- **Brand panel, top to bottom:** bird (44px, white) + "Resala AUC" (15px/600, white 85%); the H1 "Resala Sponsorship" as a small label (15px/600, uppercase, +0.08em, white 70%); the statement block; one line on what the portal does (14px, white 62%).
-- **Statement block:** 3px `--sky` left rule, 22px gap (16px on phones). The statement is Source Serif 4 700, 40px/1.22 (27px on phones), white, with the key phrase "The secret is to keep knocking" in `--sky`. Below it the why-line (17px/1.55, white 82%): every ask is for the people our initiatives reach, never for ourselves, and the team's effort is appreciated.
+- **Brand panel, top to bottom:** the round Resala AUC logo (`assets/resala-logo.png`, 96px; 72px on phones), then the statement block. Nothing else: the H1 "Resala Sponsorship" stays for screen readers only (visually hidden).
+- **Statement block:** 3px `--sky` left rule, 22px gap (16px on phones). The statement is Source Serif 4 700, 40px/1.22 (27px on phones), white, with the key phrase "The secret is to keep knocking" in `--sky`.
 - **Words:** "We knock on doors without knowing what is behind them. The secret is to keep knocking, with the same spirit every time." Change only with the team's agreement; it is the page's message.
 - **Sign-in card:** standard portal card. "Sign in", one sentence on whose Google account to use, Google's pill button (260px), then a centred muted help line ("Trouble signing in? Ask the President to add you to the team."), then the error/status line.
 - **Not here:** no gold (nothing needs the user yet), no photos, no gradients, no door or illustration art (considered in mockup B, not chosen).
@@ -138,6 +138,7 @@ The one screen people see before the work starts; its job is to make a volunteer
 ## Decisions Log
 | Date | Decision | Rationale |
 |------|----------|-----------|
+| 2026-12-22 | Sign-in panel trimmed to the Resala logo and the statement only | User found the label, why-line and description too much; the quote carries the page alone |
 | 2026-12-22 | Design system created by /design-consultation | Keep the website's navy/gold/cream brand, refined for an ERP-style work tool |
 | 2026-12-22 | Follow the website brand, not the Canva kit | Every live page uses navy #0c2c80 + gold + Source Sans 3; the portal should match |
 | 2026-12-22 | Serif page titles (Source Serif 4) | Reads as a real organisation; same family as the body font; already loaded |
