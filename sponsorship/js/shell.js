@@ -225,7 +225,7 @@ export async function renderSignIn() {
   set(app, html`
     <div class="card">
       <h2>Sign in</h2>
-      <p>For the sponsorship team. Sign in with the Google account the President added to the team.${connectRequest ? " Then you'll be asked to allow Claude to connect." : ""}</p>
+      <p>For the sponsorship team. Use the Google account the President added to the team.${connectRequest ? " Then you'll be asked to allow Claude to connect." : ""}</p>
       <div class="signin-box" id="gsi"></div>
       <p id="signin-msg"></p>
     </div>`);
