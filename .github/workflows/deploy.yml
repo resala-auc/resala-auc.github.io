@@ -30,7 +30,7 @@ jobs:
         with:
           deno-version: v2.x
       - name: Test event report rules
-        run: deno test --no-config supabase/functions/submit/event-reports.test.ts supabase/functions/submit/team-match.test.ts
+        run: deno test --no-config supabase/functions/submit/event-reports.test.ts supabase/functions/submit/team-match.test.ts supabase/functions/submit/evaluation.test.ts
       - name: Test sponsorship rules
         run: deno test --no-config supabase/functions/sponsorship-api/tests/unit.test.ts
       - name: Test shared sign-in helpers

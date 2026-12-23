@@ -43,6 +43,8 @@ import {
   boardRoster, matchKey, MatchError, mutualMatches, PICKS, REASON_MAX, rowFromSubmission, submissionFromRow, SUBMITTED_AT_COLUMN as MATCH_SUBMITTED_AT_COLUMN, TIERS,
   TEAM_MATCH_HEADERS, validatePicks, type MatchSubmission
 } from "./team-match.ts";
+import { EvalError } from "./evaluation.ts";
+import { connect, evaluationService, handleEvaluation, type Calendar, type EvaluationService, type Meeting } from "./evaluation-store.ts";
 const requestIdentity = new AsyncLocalStorage<RequestIdentity>();
 const GMAIL_CLIENT_SECRET = Deno.env.get("GMAIL_CLIENT_SECRET") ?? "";
 const GMAIL_REFRESH_TOKEN = Deno.env.get("GMAIL_REFRESH_TOKEN") ?? "";
@@ -2838,6 +2840,21 @@ Deno.serve((request) =>
         throw error;
       }
       throw new Error("Unknown team match action.");
+    }
+
+    if (String((payload as { mode?: string }).mode ?? "").startsWith("eval-")) {
+      try {
+        return jsonResponse({
+          ok: true,
+          ...(await handleEvaluation(getEvaluationService(), payload as unknown as Record<string, unknown>, {
+            member: signedInEmail,
+            viewer: () => requireViewer(EVALUATION_VIEWER_EMAILS, "Board Evaluation").email
+          }))
+        });
+      } catch (error) {
+        if (error instanceof EvalError) return jsonResponse({ ok: false, error: error.message }, 400);
+        throw error;
+      }
     }
 
     if (
@@ -14803,6 +14820,95 @@ const BOARD_CONTINUITY_VIEWER_EMAILS = viewerList("BOARD_CONTINUITY_VIEWER_EMAIL
 const EVENT_REPORTS_VIEWER_EMAILS = viewerList("EVENT_REPORTS_VIEWER_EMAILS");
 /* Who rates whom is the most sensitive answer the Board gives: its own list. */
 const TEAM_MATCH_VIEWER_EMAILS = viewerList("TEAM_MATCH_VIEWER_EMAILS");
+
+/* ---------- Board evaluation: profiles, individual meetings, anonymous feedback ----------
+ * /board-evaluation/ (Presidential Team), /board-meeting/ (each Board member)
+ * and /presidential-feedback/ (anonymous). Rules in evaluation.ts, storage in
+ * evaluation-store.ts; this is the roster, continuity and calendar around them.
+ */
+const EVALUATION_VIEWER_EMAILS = viewerList("EVALUATION_VIEWER_EMAILS");
+let evaluationServiceCache: EvaluationService | null = null;
+
+function getEvaluationService(): EvaluationService {
+  evaluationServiceCache ??= evaluationService({
+    sql: connect(Deno.env.get("SUPABASE_DB_URL") ?? ""),
+    roster: async () => boardRoster((await loadHierarchy(await getGoogleAccessToken(), true)).entries),
+    continuity: async () => {
+      const { questions, responses } = await loadBoardContinuity(await getGoogleAccessToken());
+      const byEmail: Record<string, Record<string, string>> = {};
+      // Someone who answered twice: the latest counts, as on the continuity dashboard.
+      for (const r of responses) {
+        const key = normalize(r.aucEmail);
+        if (!byEmail[key] || r.submittedAt >= byEmail[key].submittedAt) byEmail[key] = r;
+      }
+      return { questions, byEmail };
+    },
+    calendar: boardMeetingCalendar
+  });
+  return evaluationServiceCache;
+}
+
+/*
+ * Google sends these invitations itself (sendUpdates=all), unlike the
+ * interview mail in this file: one message that carries the Meet link, and
+ * that updates or withdraws itself when the meeting moves or is cancelled.
+ * No open Meet space either, so only invited people walk straight in.
+ */
+const boardMeetingCalendar: Calendar = {
+  async create(meeting) {
+    const hosts = boardRoster((await loadHierarchy(await getGoogleAccessToken())).entries)
+      .filter((p) => p.tier === "presidential" && /^(vice[\s-]*)?president$/i.test(p.role));
+    const event = await boardMeetingRequest("POST", "?conferenceDataVersion=1&sendUpdates=all", {
+      summary: `Resala AUC individual meeting: ${meeting.name}`,
+      description: "Your end-of-semester individual meeting with the President and Vice President.\n\nTo change the time, message the Presidential Team.",
+      ...boardMeetingTimes(meeting),
+      attendees: [
+        { email: meeting.email, displayName: meeting.name },
+        ...hosts.map((p) => ({ email: p.email, displayName: p.name }))
+      ],
+      visibility: "private",
+      guestsCanInviteOthers: false,
+      conferenceData: { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: "hangoutsMeet" } } }
+    });
+    if (!event?.id) throw new Error("Google Calendar did not create the event.");
+    // Google can take a moment to attach the Meet link.
+    let meetLink = String(event.hangoutLink ?? "");
+    for (let i = 0; !meetLink && i < 3; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      meetLink = String((await boardMeetingRequest("GET", `/${encodeURIComponent(event.id)}`))?.hangoutLink ?? "");
+    }
+    if (!meetLink) {
+      await boardMeetingRequest("DELETE", `/${encodeURIComponent(event.id)}?sendUpdates=all`);
+      throw new Error("Google Calendar did not return a Meet link.");
+    }
+    return { eventId: String(event.id), meetLink };
+  },
+  async move(eventId, meeting) {
+    const event = await boardMeetingRequest("PATCH", `/${encodeURIComponent(eventId)}?sendUpdates=all`, boardMeetingTimes(meeting));
+    return Boolean(event) && event?.status !== "cancelled";
+  },
+  async cancel(eventId) {
+    await boardMeetingRequest("DELETE", `/${encodeURIComponent(eventId)}?sendUpdates=all`);
+  }
+};
+
+const boardMeetingTimes = (meeting: Meeting) => ({
+  start: { dateTime: meeting.startsAt.toISOString(), timeZone: CALENDAR_TIME_ZONE },
+  end: { dateTime: meeting.endsAt.toISOString(), timeZone: CALENDAR_TIME_ZONE }
+});
+
+/** The event, or null when it is already gone. */
+async function boardMeetingRequest(method: string, path: string, body?: unknown): Promise<Record<string, unknown> & { id?: string } | null> {
+  if (!CALENDAR_ID || !gmailConfigured()) throw new Error("Google Calendar is not configured.");
+  const response = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(CALENDAR_ID)}/events${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${await getGmailAccessToken()}`, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (response.status === 404 || response.status === 410) return null;
+  if (!response.ok) throw new Error(`Google Calendar ${method} failed (${response.status}): ${await response.text()}`);
+  return response.status === 204 ? {} : await response.json();
+}
 
 /* ---------- Team Match: each Board member's top five to work with ---------- */
 const TEAM_MATCH_SHEET_NAME = "Team Match";

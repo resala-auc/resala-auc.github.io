@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Board Evaluation | Resala AUC</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0c2c80">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../dashboard.css">
+<link rel="stylesheet" href="../board-evaluation/form.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="login" id="login"><div class="login-card">
+  <div class="badge"><img src="../The brand System/assets/Resala Logo - source.png" alt="Resala AUC" width="1920" height="1080"></div>
+  <h1>Board Evaluation</h1>
+  <p>For the Presidential Team. Sign in with your AUC account.</p>
+  <div id="google-signin" style="display:flex;justify-content:center;min-height:44px;"></div>
+  <div class="error hidden" id="login-error" role="alert"></div>
+</div></div>
+<div class="hidden" id="app">
+  <header class="bar">
+    <div class="badge"><img src="../The brand System/assets/Resala Logo - source.png" alt="" width="1920" height="1080"></div>
+    <div><div class="bar-title">Board Evaluation</div><div class="bar-sub" id="bar-sub"></div></div>
+    <nav id="nav" aria-label="Sections">
+      <a href="#today">Today</a><a href="#team">Team</a><a href="#meetings">Meetings</a><a href="#feedback">Feedback on us</a>
+    </nav>
+    <span class="spacer"></span>
+    <button class="btn btn-bar" id="refresh" type="button">Refresh</button>
+    <button class="btn btn-bar" id="signout" type="button">Sign out</button>
+  </header>
+  <main id="main" tabindex="-1"></main>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<div class="toast hidden" id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

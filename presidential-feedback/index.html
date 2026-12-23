@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Feedback for the Presidential Team | Resala AUC</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0c2c80">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../forms.css">
+<link rel="stylesheet" href="../board-evaluation/form.css">
+<style>
+  .part { padding: 26px 0; border-top: 1px solid var(--line); }
+  .part:first-of-type { border-top: 0; padding-top: 6px; }
+  .part h3 { margin: 0 0 4px; font-size: 1.2rem; color: var(--navy); }
+  .part .ask { margin: 0 0 12px; color: var(--muted); }
+  .role { margin: -10px 0 12px !important; color: var(--muted) !important; }
+</style>
+</head>
+<body>
+<!-- Anonymous on purpose: no sign-in code is loaded here, nothing about the
+     person is sent, and the server stores no time with an answer. -->
+<header class="hero"><div class="wrap">
+  <div class="topbar">
+    <a class="logo" href="../" aria-label="Resala AUC home"><img src="../The brand System/assets/Resala Logo - source.png" alt="Resala AUC" width="1920" height="1080"></a>
+    <span class="term-pill">Anonymous</span>
+  </div>
+  <h1>Tell us how we are doing</h1>
+  <p class="lede">We are giving each of you feedback, and we need yours too. Tell us how we are doing as your presidential team, what helps you and what we should change.</p>
+</div></header>
+<main><section class="page">
+  <div class="card" id="intro">
+    <h2>This form is anonymous</h2>
+    <p>We don’t collect your name, email, role or committee. The three of us will read the answers together and use them to improve next semester.</p>
+    <p>There is one page each for Youssef, Rawan and Ammar, with the same questions. Please be honest.</p>
+    <p class="form-alert" id="load-error" role="alert" hidden></p>
+    <button type="button" class="btn btn-primary" id="start" disabled>Loading…</button>
+  </div>
+  <form id="form" novalidate hidden>
+    <div class="card" id="person" tabindex="-1"></div>
+    <p class="form-alert" id="alert" role="alert" hidden></p>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="back">Back</button><span class="spacer"></span><button type="submit" class="btn btn-primary" id="next"></button></div>
+  </form>
+  <div class="card thanks" id="done" hidden><h2>Thank you</h2><p class="message">Your feedback is in, without your name. We’ll share what we heard and what we will change.</p></div>
+</section></main>
+<footer class="footer">Resala AUC</footer>
+<script type="module">
+import { post, esc, sectionHtml, readAnswers, missing, showMissing, watchForm } from "../board-evaluation/form.js";
+const $ = (id) => document.getElementById(id);
+const KEY = "resala-presidential-feedback";
+let form = null, step = 0, answers = {};
+// Kept in this tab only, so nothing stays behind on a shared computer.
+try { answers = JSON.parse(sessionStorage.getItem(KEY)) ?? {}; } catch {}
+const keep = () => { answers[form.people[step].id] = readAnswers($("person")); try { sessionStorage.setItem(KEY, JSON.stringify(answers)); } catch {} };
+const sectionsFor = (p) => form.sections.map((s) => ({ ...s, questions: s.questions.map((q) => ({ ...q, label: q.label.replaceAll("{name}", p.name) })) }));
+
+function render() {
+  const p = form.people[step];
+  $("person").innerHTML = `<p class="section-head">Page ${step + 1} of ${form.people.length}</p><h2>${esc(p.fullName)}</h2><p class="role">${esc(p.role)}</p>
+    ${sectionsFor(p).map((s) => `<section class="part"><h3>${esc(s.title)}</h3>${s.intro ? "" : `<p class="ask">How often does ${esc(p.name)} do each of these?</p>`}${sectionHtml(s, answers[p.id] ?? {}, `${p.id}-`)}</section>`).join("")}`;
+  $("back").hidden = step === 0;
+  $("next").textContent = step < form.people.length - 1 ? `Next: ${form.people[step + 1].name}` : "Send my feedback";
+  $("alert").hidden = true;
+}
+function go(to) { step = to; render(); scrollTo({ top: $("form").offsetTop - 16 }); $("person").focus({ preventScroll: true }); }
+
+$("start").addEventListener("click", () => { $("intro").hidden = true; $("form").hidden = false; go(0); });
+$("back").addEventListener("click", () => { keep(); go(step - 1); });
+watchForm($("person"));
+$("person").addEventListener("input", keep);
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault(); keep();
+  const p = form.people[step], mine = answers[p.id];
+  const left = missing(form.sections, mine, { skipWriting: mine["5"] === form.notWorked });
+  $("alert").hidden = !left.length;
+  if (left.length) { $("alert").textContent = `${left.length} ${left.length === 1 ? "question still needs" : "questions still need"} an answer.`; showMissing($("person"), left); return; }
+  if (step < form.people.length - 1) return go(step + 1);
+  $("next").disabled = true; $("next").textContent = "Sending…";
+  try {
+    await post({ mode: "eval-feedback-submit", answers });
+    try { sessionStorage.removeItem(KEY); } catch {}
+    $("form").hidden = true; $("done").hidden = false; scrollTo({ top: 0 });
+  } catch (error) { $("alert").textContent = error.message; $("alert").hidden = false; $("next").textContent = "Send my feedback"; }
+  $("next").disabled = false;
+});
+post({ mode: "eval-feedback-form" }).then((body) => { form = body; $("start").disabled = false; $("start").textContent = "Start"; })
+  .catch((error) => { $("load-error").textContent = `${error.message} Reload the page to try again.`; $("load-error").hidden = false; $("start").hidden = true; });
+</script>
+</body>
+</html>

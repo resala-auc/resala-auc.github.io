@@ -1,0 +1,90 @@
+/* The evaluation dashboard, on top of ../dashboard.css. */
+nav { display: flex; gap: 2px; margin-left: 12px; align-self: stretch; }
+nav a { display: flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 8px; color: #dbe5fa; font-weight: 700; text-decoration: none; white-space: nowrap; }
+nav a:hover { background: rgba(255,255,255,.1); }
+nav a[aria-current="page"] { background: #fff; color: var(--navy); }
+nav a:focus-visible, main a:focus-visible, .tabs button:focus-visible { outline: 3px solid var(--gold); outline-offset: 1px; }
+main:focus { outline: none; }
+main a { color: var(--navy); }
+a.btn { text-decoration: none; }
+h1 { margin: 0 0 14px; font-size: 1.5rem; font-weight: 900; color: var(--navy); line-height: 1.2; }
+h2 { margin: 0; font-size: 1.1rem; font-weight: 800; color: var(--navy); }
+.stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stat .v small { font-size: 1rem; font-weight: 700; color: var(--muted); }
+.muted { color: var(--muted); font-size: 14px; }
+.box { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 16px; }
+.box > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
+.box > header .btn { margin-left: auto; }
+.pad { padding: 16px 18px; }
+.two { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 12px 18px; border-bottom: 1px solid var(--line-soft); }
+.line:last-child { border-bottom: 0; }
+.line .at { width: 78px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.line .grow { flex: 1 1 180px; min-width: 0; }
+.line .grow a { font-weight: 800; }
+.line.now { background: var(--gold-soft); }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+
+table { width: 100%; border-collapse: collapse; }
+th { padding: 10px 14px; text-align: left; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line); }
+td { padding: 10px 14px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+tr:last-child td { border-bottom: 0; }
+td a { font-weight: 800; }
+.scroll { overflow-x: auto; }
+
+.days { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; align-items: start; }
+.days .box { margin: 0; }
+.days .btn { min-height: 36px; padding: 6px 12px; }
+.inline-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.field label, .inline-form label { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.field { margin-bottom: 12px; }
+.field input, .field select, .field textarea, .inline-form input { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid #cfd6e2; border-radius: 8px; background: #fff; }
+.field textarea { min-height: 90px; resize: vertical; line-height: 1.5; }
+#notes { min-height: 220px; }
+
+.person-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px 16px; margin: 4px 0 16px; }
+.person-head h1 { margin: 4px 0 2px; font-size: 1.7rem; }
+.profile { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
+.rail { position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow-y: auto; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); padding: 0 12px; overflow-x: auto; }
+.tabs button { padding: 14px 10px 11px; border: 0; border-bottom: 3px solid transparent; background: none; font-weight: 700; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.tabs button[aria-selected="true"] { color: var(--navy); border-color: var(--navy); }
+.part { padding: 22px 0; border-top: 1px solid var(--line); }
+.part:first-child { border-top: 0; padding-top: 0; }
+.part > h2 { margin-bottom: 12px; font-size: 1.2rem; }
+.save-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 18px; background: #fff; border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); }
+.save-bar .state { flex: 1 1 160px; }
+.bad { color: var(--red) !important; font-weight: 600; }
+.warn { padding: 10px 14px; border-radius: 8px; background: var(--amber-soft); color: var(--amber); font-weight: 600; font-size: 14px; }
+.facts { margin: 0 0 14px; font-size: 14px; }
+.facts div { display: flex; gap: 8px; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+.facts dt { color: var(--muted); } .facts dd { margin: 0; font-weight: 700; text-align: right; }
+
+.fb-q { padding: 16px 0; border-bottom: 1px solid var(--line-soft); }
+.fb-q:last-child { border-bottom: 0; }
+.fb-q h3 { margin: 0 0 8px; font-size: 15px; }
+.fb-row { display: grid; grid-template-columns: minmax(110px, 200px) 1fr 28px; gap: 10px; align-items: center; font-size: 14px; padding: 2px 0; }
+.fb-row b { text-align: right; font-variant-numeric: tabular-nums; }
+.fb-bar { height: 10px; border-radius: 3px; background: var(--line-soft); }
+.fb-bar span { display: block; height: 100%; border-radius: 3px; background: var(--navy); }
+.fb-row.unsure .fb-bar span { background: #9aa5b8; }
+.said { margin: 0; padding: 0; list-style: none; }
+.said li { padding: 10px 0; border-bottom: 1px solid var(--line-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+dialog { width: min(440px, calc(100% - 32px)); border: 0; border-radius: 12px; padding: 22px; box-shadow: 0 20px 60px rgba(8,29,87,.3); }
+dialog::backdrop { background: rgba(8,29,87,.45); }
+dialog h2 { margin-bottom: 6px; }
+dialog .foot { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+
+@media (max-width: 1000px) {
+  .bar { flex-wrap: wrap; }
+  nav { order: 5; flex-basis: 100%; margin: 0; overflow-x: auto; }
+  .two, .profile { grid-template-columns: minmax(0, 1fr); }
+  .rail { position: static; max-height: none; order: -1; }
+}
+@media (max-width: 760px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  nav a { padding: 0 11px; }
+  .days { grid-template-columns: minmax(0, 1fr); }
+  .fb-row { grid-template-columns: minmax(90px, 130px) 1fr 24px; }
+}

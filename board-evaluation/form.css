@@ -1,0 +1,52 @@
+/* Question styles for the evaluation, self-evaluation and feedback forms.
+   Uses the colour tokens that forms.css and dashboard.css both define. */
+.ef-intro { margin: 0 0 16px; color: var(--muted); font-size: 15px; }
+.ef-q { margin: 0 0 24px; }
+.ef-q:last-child { margin-bottom: 0; }
+.ef-label { font-weight: 700; margin: 0 0 8px; line-height: 1.4; }
+.ef-opt { margin-inline-start: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.ef-hint { margin: -4px 0 8px; font-size: 14px; color: var(--muted); }
+.ef-q textarea, .ef-q input[type="text"] { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #cfd6e2; border-radius: 8px; background: #fff; font: inherit; font-size: 16px; line-height: 1.5; color: var(--ink); }
+.ef-q textarea { min-height: 92px; resize: vertical; }
+.ef-q input.ef-number { width: 110px; }
+.ef-err { display: none; margin: 6px 0 0; font-size: 14px; font-weight: 600; color: #b3261e; }
+.ef-missing .ef-err { display: block; }
+.ef-missing textarea, .ef-missing input[type="text"], .ef-missing .ef-pick span { border-color: #b3261e !important; }
+
+.ef-pick { position: relative; display: block; cursor: pointer; }
+.ef-pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.ef-pick span { display: flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid #cfd6e2; border-radius: 8px; background: #fff; font-weight: 600; font-size: 15px; line-height: 1.35; }
+.ef-pick:hover span { border-color: var(--navy); }
+.ef-pick input:checked + span { border-color: var(--navy); background: var(--navy); color: #fff; }
+.ef-pick input:focus-visible + span { outline: 3px solid rgba(12, 44, 128, .3); outline-offset: 2px; }
+.ef-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.ef-score { display: grid; gap: 6px; }
+.ef-score span { gap: 14px; font-weight: 400; }
+.ef-score b { flex: none; width: 1ch; font-size: 1.15rem; font-weight: 900; }
+.ef-score i { font-style: normal; }
+
+.ef-grid { margin: 0 0 24px; border-bottom: 1px solid var(--line); }
+.ef-grid-head, .ef-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, calc(var(--n) * 78px)); align-items: center; gap: 12px; }
+.ef-grid-head { grid-template-columns: minmax(0, 1fr) repeat(var(--n), 78px); column-gap: 0; padding-bottom: 6px; }
+.ef-grid-head span { font-size: 12.5px; font-weight: 700; color: var(--muted); text-align: center; line-height: 1.2; padding: 0 3px; }
+.ef-row { border-top: 1px solid var(--line); min-height: 52px; }
+.ef-row-label { font-size: 15.5px; line-height: 1.4; padding: 8px 0; }
+.ef-row-options { display: grid; grid-template-columns: repeat(var(--n), 1fr); }
+.ef-row-options label { display: grid; place-items: center; min-height: 48px; cursor: pointer; border-radius: 8px; }
+.ef-row-options label:hover { background: var(--sky-pale); }
+.ef-row-options input { width: 20px; height: 20px; margin: 0; accent-color: var(--navy); cursor: pointer; }
+.ef-row-options span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.ef-missing.ef-row { background: #fdecea; box-shadow: -8px 0 0 #fdecea, 8px 0 0 #fdecea; }
+fieldset.ef-set { border: 0; margin: 0; min-width: 0; }
+
+@media (max-width: 760px) {
+  .ef-grid-head { display: none; }
+  .ef-row { display: block; padding: 10px 0 14px; }
+  .ef-row-label { font-weight: 700; }
+  .ef-row-options { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ef-row-options label { position: relative; min-height: 0; }
+  .ef-row-options input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .ef-row-options span { position: static; width: auto; height: auto; clip: auto; display: flex; align-items: center; min-height: 44px; padding: 6px 12px; border: 1px solid #cfd6e2; border-radius: 8px; background: #fff; font-size: 15px; font-weight: 600; }
+  .ef-row-options input:checked + span { background: var(--navy); border-color: var(--navy); color: #fff; }
+  .ef-row-options input:focus-visible + span { outline: 3px solid rgba(12, 44, 128, .3); outline-offset: 2px; }
+}

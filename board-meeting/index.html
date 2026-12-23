@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Your meeting and self-evaluation | Resala AUC</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0c2c80">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../forms.css">
+<link rel="stylesheet" href="../board-evaluation/form.css">
+<style>
+  .who { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+  .who strong { display: block; font-size: 1.3rem; font-weight: 900; color: var(--navy); line-height: 1.2; }
+  .who span { color: var(--muted); font-size: 15px; }
+  .signin-box { display: flex; justify-content: center; min-height: 44px; margin-top: 8px; }
+  .day { margin: 0 0 18px; }
+  .day h3 { margin: 0 0 8px; font-size: 1.05rem; }
+  .times { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+  .times .ef-pick span { justify-content: center; font-variant-numeric: tabular-nums; }
+  .booked { font-size: 1.35rem; font-weight: 900; color: var(--navy); line-height: 1.3; margin: 0 0 4px; }
+  .self-part { padding: 26px 0; border-top: 1px solid var(--line); }
+  .self-part h3 { margin: 0 0 12px; font-size: 1.2rem; color: var(--navy); }
+  a.btn { text-decoration: none; }
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+  <div class="topbar">
+    <a class="logo" href="../" aria-label="Resala AUC home"><img src="../The brand System/assets/Resala Logo - source.png" alt="Resala AUC" width="1920" height="1080"></a>
+  </div>
+  <h1>Your individual meeting</h1>
+  <p class="lede">Choose a 45-minute time with the President and Vice President, and fill in a short self-evaluation before you meet.</p>
+</div></header>
+<main>
+  <section class="page" id="view-signin">
+    <div class="card">
+      <h2>Sign in with your AUC account</h2>
+      <p>For Directors, Vice-Directors and Heads.</p>
+      <div class="signin-box" id="google-signin"></div>
+      <p class="form-alert" id="signin-error" role="alert" hidden></p>
+    </div>
+  </section>
+  <section class="page" id="view-main" hidden>
+    <div class="card who"><div><strong id="me-name"></strong><span id="me-meta"></span></div>
+      <button type="button" class="btn btn-ghost" id="signout">Sign out</button></div>
+    <div class="card" id="meeting" aria-live="polite"></div>
+    <div class="card" id="self"></div>
+  </section>
+</main>
+<footer class="footer">Resala AUC</footer>
+<script type="module">
+import { mountSignIn, currentSession, sessionToken, signOut, signedOutGuard, isSignInError } from "../admin-auth.js";
+import { ENDPOINT, post, esc, time, day, endOf, byDay, sectionHtml, readAnswers, missing, showMissing, watchForm } from "../board-evaluation/form.js";
+const $ = (id) => document.getElementById(id);
+const api = (payload) => post({ ...payload, session: sessionToken() }).catch((e) => { throw signedOutGuard(e); });
+let data = null, editing = false;
+
+function renderMeeting(error = "") {
+  const m = data.meeting;
+  const alert = error ? `<p class="form-alert" role="alert">${esc(error)}</p>` : "";
+  if (m) {
+    $("meeting").innerHTML = `<h2>${m.status === "done" ? "You had your meeting" : "Your meeting is booked"}</h2>
+      <p class="booked">${esc(day(m.startsAt))}<br>${esc(time(m.startsAt))} to ${esc(time(endOf(m.startsAt, data.meetingMinutes)))}</p>
+      ${m.inviteStatus === "sent"
+        ? `<p>The invitation is in your AUC email and calendar.</p><a class="btn btn-navy" href="${esc(m.meetLink)}" target="_blank" rel="noopener">Join on Google Meet</a>`
+        : `<p>Your time is saved. The invitation with the link hasn’t gone out yet. The Presidential Team can see that and will send it.</p>`}
+      <p class="ef-hint" style="margin:16px 0 0">Need another time? Message the Presidential Team and they will move it for you.</p>`;
+    return;
+  }
+  if (!data.slots.length) {
+    $("meeting").innerHTML = `<h2>Choose your time</h2>${alert}<p>No times are open right now. Message the Presidential Team to arrange yours.</p>`;
+    return;
+  }
+  $("meeting").innerHTML = `<h2>Choose your time</h2><p>Meetings are ${data.meetingMinutes} minutes on Google Meet. Times are in Cairo time. You’ll get the invitation as soon as you book.</p>${alert}
+    <form id="book">${byDay(data.slots).map(([, slots]) => `<div class="day"><h3>${esc(day(slots[0].startsAt))}</h3>
+      <div class="times" role="radiogroup" aria-label="${esc(day(slots[0].startsAt))}">${slots.map((s) => `<label class="ef-pick"><input type="radio" name="slot" value="${s.id}"><span>${esc(time(s.startsAt))}</span></label>`).join("")}</div></div>`).join("")}
+      <button type="submit" class="btn btn-primary" disabled>Choose a time first</button></form>`;
+  const button = $("book").querySelector("button");
+  $("book").addEventListener("change", (e) => {
+    const slot = data.slots.find((s) => s.id === e.target.value);
+    button.disabled = false; button.textContent = `Book ${day(slot.startsAt)}, ${time(slot.startsAt)}`;
+  });
+  $("book").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const slotId = new FormData(e.target).get("slot");
+    button.disabled = true; button.textContent = "Booking…";
+    try { data = await api({ mode: "eval-member-book", slotId }); renderMeeting(); }
+    catch (error) {
+      // Most likely someone took it: show what is left.
+      try { data = await api({ mode: "eval-member-load" }); } catch {}
+      renderMeeting(data.meeting ? "" : error.message);
+    }
+  });
+}
+
+const draftKey = () => `resala-self-evaluation:${data.me.email}`;
+function renderSelf() {
+  const title = `<h2>Your self-evaluation</h2>`;
+  if (data.selfAnswers && !editing) {
+    $("self").innerHTML = `${title}<p>Submitted. Thank you. You can still change it before your meeting.</p><button type="button" class="btn btn-ghost" id="edit">Change my answers</button>`;
+    $("edit").addEventListener("click", () => { editing = true; renderSelf(); });
+    return;
+  }
+  let draft = null; try { draft = JSON.parse(localStorage.getItem(draftKey())); } catch {}
+  const answers = draft ?? data.selfAnswers ?? {};
+  $("self").innerHTML = `${title}<p>Fill this in before your meeting. It isn’t anonymous: the Presidential Team reads it to prepare.</p>
+    <form id="self-form" novalidate>${data.selfForm.map((s) => `<section class="self-part"><h3>${esc(s.title)}</h3>${sectionHtml(s, answers)}</section>`).join("")}
+      <p class="form-alert" id="self-alert" role="alert" hidden></p>
+      <button type="submit" class="btn btn-primary">Submit my self-evaluation</button></form>`;
+  const form = $("self-form");
+  watchForm(form);
+  form.addEventListener("input", () => { try { localStorage.setItem(draftKey(), JSON.stringify(readAnswers(form))); } catch {} });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const now = readAnswers(form), left = missing(data.selfForm, now);
+    const alert = $("self-alert"), button = form.querySelector("button[type=submit]");
+    alert.hidden = !left.length;
+    if (left.length) { alert.textContent = `${left.length} ${left.length === 1 ? "question still needs" : "questions still need"} an answer.`; showMissing(form, left); return; }
+    button.disabled = true; button.textContent = "Submitting…";
+    try {
+      data = await api({ mode: "eval-member-self", answers: now });
+      try { localStorage.removeItem(draftKey()); } catch {}
+      editing = false; renderSelf(); $("self").scrollIntoView({ block: "center" });
+    } catch (error) { alert.textContent = error.message; alert.hidden = false; button.disabled = false; button.textContent = "Submit my self-evaluation"; }
+  });
+}
+
+async function load() {
+  data = await api({ mode: "eval-member-load" });
+  $("me-name").textContent = data.me.name;
+  $("me-meta").textContent = [data.me.role, data.me.committee].filter(Boolean).join(", ");
+  $("view-signin").hidden = true; $("view-main").hidden = false;
+  renderMeeting(); renderSelf();
+}
+const signInError = (error) => { $("signin-error").textContent = error.message; $("signin-error").hidden = false; };
+$("signout").addEventListener("click", () => { signOut(); location.reload(); });
+mountSignIn({ endpoint: ENDPOINT, container: $("google-signin"), onSignedIn: () => { $("signin-error").hidden = true; return load(); }, onError: signInError });
+if (currentSession()) load().catch((error) => { if (!isSignInError(error)) signInError(error); });
+</script>
+</body>
+</html>
