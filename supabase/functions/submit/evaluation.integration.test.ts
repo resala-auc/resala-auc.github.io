@@ -145,7 +145,7 @@ test("notes, decision and self-evaluation land on one profile", async () => {
   await service.saveDecision({ email, decision: "Move to another position", newPosition: "Head of HR", version: 0 }, by);
   await service.saveSelfEvaluation(email, fill(SELF_EVALUATION));
   const omar = (await service.dashboard()).profiles.find((p) => p.email === email)!;
-  assertEquals([omar.notes, omar.newPosition, omar.selfAnswers?.S6], ["Talked about workload.", "Head of HR", "Same role"]);
+  assertEquals([omar.notes, omar.newPosition, omar.selfAnswers?.["S2.1"]], ["Talked about workload.", "Head of HR", "4"]);
   assertEquals((await service.dashboard()).profiles.length, 3); // no Presidential Team
 });
 

@@ -205,25 +205,13 @@ const aspects = EVALUATION.filter((s) => s.levels);
 /** Aspect name -> the id of its score question, for comparing with the self-evaluation. */
 export const ASPECTS = aspects.map((s) => ({ id: s.id, title: s.title, scoreId: s.questions.find((q) => q.type === "score")!.id }));
 
-export const SELF_EVALUATION: Section[] = [
-  ...aspects.map((s): Section => ({
-    id: `S2.${s.id}`, title: s.title, levels: s.levels,
-    questions: [{
-      id: `S2.${s.id}`, label: `How would you score yourself on ${s.title.toLowerCase()}?`, type: "score",
-      options: s.leadersOnly ? ["4", "3", "2", "1", "I didn’t lead anyone"] : ["4", "3", "2", "1"]
-    }]
-  })),
-  {
-    id: "S", title: "In your own words",
-    questions: [
-      long("S3", "What work are you most proud of this semester?"),
-      long("S4", "What would you do differently?"),
-      long("S5", "What made your work harder, including anything from leadership?", { optional: true }),
-      { id: "S6", label: "What would you like to do next semester?", type: "choice", options: ["Same role", "Different role", "Different committee", "Not continuing", "Not sure yet"] },
-      long("S7", "Is there anything else you want to tell us?", { optional: true })
-    ]
-  }
-];
+export const SELF_EVALUATION: Section[] = aspects.map((s) => ({
+  id: `S2.${s.id}`, title: s.title, levels: s.levels,
+  questions: [{
+    id: `S2.${s.id}`, label: `How would you score yourself on ${s.title.toLowerCase()}?`, type: "score",
+    options: s.leadersOnly ? ["4", "3", "2", "1", "I didn’t lead anyone"] : ["4", "3", "2", "1"]
+  }]
+}));
 
 /**
  * The President and Vice President, from "Title:Name:email, Title:Name:email".

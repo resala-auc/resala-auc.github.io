@@ -224,7 +224,7 @@ function personView(main, email) {
   let decisionDirty = false;
   const drawDecision = () => {
     const answers = data.continuity.byEmail[email];
-    const facts = [["Evaluator recommends", p.evaluation.C9], ["They want", p.selfAnswers?.S6], ["Continuity answer", answers?.boardConsideration], ["Official warnings", p.evaluation.C8]].filter(([, v]) => v);
+    const facts = [["Evaluator recommends", p.evaluation.C9], ["Continuity answer", answers?.boardConsideration], ["Official warnings", p.evaluation.C8]].filter(([, v]) => v);
     $("decision-card").innerHTML = `<h2 style="margin-bottom:10px">Decision</h2>${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` : ""}
       <form id="decision-form"><div class="field"><label for="d-decision">Decision</label><select id="d-decision">${data.decisions.map((d) => `<option ${d === p.decision ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></div>
         <div class="field" id="d-position-field"><label for="d-position">New position</label><input id="d-position" maxlength="200" value="${esc(p.newPosition)}"></div>
@@ -288,8 +288,7 @@ function personView(main, email) {
   /* Self-evaluation, beside the evaluator's scores */
   const self = p.selfAnswers;
   $("panel-self").innerHTML = self ? `<p class="muted">Submitted ${esc(when(p.selfAt))}</p>
-      <table><thead><tr><th>Aspect</th><th>Their score</th><th>Our score</th></tr></thead><tbody>${data.forms.aspects.map((a) => { const mine = self[`S2.${a.id}`], ours = p.evaluation[a.scoreId]; const apart = /^\d$/.test(mine) && /^\d$/.test(ours) && Math.abs(mine - ours) >= 2; return `<tr><td>${esc(a.title)}</td><td>${esc(mine ?? "")}</td><td>${esc(ours ?? "Not scored yet")} ${apart ? tag("Far apart", "amber") : ""}</td></tr>`; }).join("")}</tbody></table>
-      ${data.forms.self.at(-1).questions.map((q) => `<div class="qa"><div class="q">${esc(q.label)}</div><div class="a ${self[q.id] ? "" : "none"}">${esc(self[q.id] || "No answer")}</div></div>`).join("")}`
+      <table><thead><tr><th>Aspect</th><th>Their score</th><th>Our score</th></tr></thead><tbody>${data.forms.aspects.map((a) => { const mine = self[`S2.${a.id}`], ours = p.evaluation[a.scoreId]; const apart = /^\d$/.test(mine) && /^\d$/.test(ours) && Math.abs(mine - ours) >= 2; return `<tr><td>${esc(a.title)}</td><td>${esc(mine ?? "")}</td><td>${esc(ours ?? "Not scored yet")} ${apart ? tag("Far apart", "amber") : ""}</td></tr>`; }).join("")}</tbody></table>`
     : `<div class="empty"><strong>No self-evaluation yet</strong>They fill it in on the booking page before the meeting.</div>`;
 
   /* Board continuity form */
