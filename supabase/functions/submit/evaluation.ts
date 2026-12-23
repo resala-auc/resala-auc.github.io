@@ -225,6 +225,19 @@ export const SELF_EVALUATION: Section[] = [
   }
 ];
 
+/**
+ * The President and Vice President, from "Title:Name:email, Title:Name:email".
+ * They have no committee, so the Team Board can't add them; where this setting
+ * names them it wins over the roster, and they are the ones invited to meetings.
+ */
+export function withHosts<P extends { email: string; name: string; committee: string; role: string; tier: string }>(roster: P[], setting: string) {
+  const hosts = setting.split(",").map((part) => part.split(":").map((v) => v.trim())).filter((p) => p.length === 3 && p[2])
+    .map(([role, name, email]) => ({ role, name, email: email.toLowerCase(), committee: "Presidential Team", tier: "presidential" as const }));
+  if (!hosts.length) return roster;
+  return [...hosts, ...roster.filter((p) => !hosts.some((h) => h.email === p.email) && !(p.tier === "presidential" && isHostRole(p.role)))];
+}
+export const isHostRole = (role: string) => /^(vice[\s-]*)?president$/i.test(role);
+
 /* ---------- Anonymous feedback about the Presidential Team ---------- */
 
 export const FEEDBACK_SUBJECTS = [

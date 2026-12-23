@@ -47,6 +47,7 @@
   <section class="page" id="view-main" hidden>
     <div class="card who"><div><strong id="me-name"></strong><span id="me-meta"></span></div>
       <button type="button" class="btn btn-ghost" id="signout">Sign out</button></div>
+    <p class="notice" id="view-only" hidden>You’re on the Presidential Team, so this is only a look at what the Board sees. You can’t book or submit here.</p>
     <div class="card" id="meeting" aria-live="polite"></div>
     <div class="card" id="self"></div>
   </section>
@@ -135,6 +136,8 @@ async function load() {
   $("me-meta").textContent = [data.me.role, data.me.committee].filter(Boolean).join(", ");
   $("view-signin").hidden = true; $("view-main").hidden = false;
   renderMeeting(); renderSelf();
+  $("view-only").hidden = !data.viewOnly;
+  if (data.viewOnly) for (const el of document.querySelectorAll("#meeting input, #meeting button, #self input, #self textarea, #self button")) el.disabled = true;
 }
 const signInError = (error) => { $("signin-error").textContent = error.message; $("signin-error").hidden = false; };
 $("signout").addEventListener("click", () => { signOut(); location.reload(); });

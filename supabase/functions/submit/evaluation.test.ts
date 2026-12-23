@@ -2,7 +2,7 @@
 import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
 import {
   ASPECTS, cleanAnswers, cleanFeedback, EvalError, EVALUATION, FEEDBACK, FEEDBACK_NOT_WORKED, FEEDBACK_SUBJECTS, NOT_SEEN,
-  SELF_EVALUATION, summarizeFeedback, type Section
+  SELF_EVALUATION, summarizeFeedback, type Section, withHosts
 } from "./evaluation.ts";
 
 /** A legal answer to every question. */
@@ -53,6 +53,14 @@ Deno.test("feedback needs all three people, and no writing about someone you hav
   assertThrows(() => cleanFeedback({ ...feedback(), ammar: undefined }), EvalError, "Ammar");
   assertThrows(() => cleanFeedback(feedback({ rawan: { "7": "" } })), EvalError, "What should Rawan change");
   cleanFeedback(feedback({ rawan: { "5": FEEDBACK_NOT_WORKED, "5b": "", "6": "", "7": "" } }));
+});
+
+Deno.test("named hosts replace the roster's President and Vice President, and are never evaluated", () => {
+  const p = (email: string, role: string, tier: string) => ({ email, name: email, committee: "", role, tier });
+  const roster = [p("old@x", "President", "presidential"), p("t@x", "Treasurer", "presidential"), p("r@x", "Head", "high"), p("n@x", "Head", "high")];
+  assertEquals(withHosts(roster, "President:Y:Y@x, Vice President:R:r@x").map((x) => `${x.email} ${x.tier}`),
+    ["y@x presidential", "r@x presidential", "t@x presidential", "n@x high"]);
+  assertEquals(withHosts(roster, ""), roster);
 });
 
 Deno.test("the feedback summary counts ratings and keeps every written answer", () => {

@@ -34,6 +34,8 @@ td a { font-weight: 800; }
 
 .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; align-items: start; }
 .days .box { margin: 0; }
+.links { columns: 2; column-gap: 16px; }
+.links .box { break-inside: avoid; }
 .days .btn { min-height: 36px; padding: 6px 12px; }
 .inline-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .field label, .inline-form label { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 700; color: var(--muted); }
@@ -86,5 +88,6 @@ dialog .foot { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-e
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   nav a { padding: 0 11px; }
   .days { grid-template-columns: minmax(0, 1fr); }
+  .links { columns: 1; }
   .fb-row { grid-template-columns: minmax(90px, 130px) 1fr 24px; }
 }

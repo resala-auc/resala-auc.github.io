@@ -4,6 +4,7 @@
  */
 import { mountSignIn, currentSession, sessionToken, signOut, signedOutGuard, isSignInError } from "../admin-auth.js";
 import { ENDPOINT, post, esc, time, day, shortDay, dayKey, endOf, byDay, sectionHtml, readAnswers, missing, showMissing, watchForm } from "./form.js";
+import { LINKS } from "./links.js";
 
 const $ = (id) => document.getElementById(id);
 const api = (payload) => post({ ...payload, session: sessionToken() }).catch((e) => { throw signedOutGuard(e); });
@@ -22,7 +23,7 @@ const range = (iso) => `${time(iso)} to ${time(endOf(iso, data.meetingMinutes))}
 const isPast = (iso) => new Date(endOf(iso, data.meetingMinutes)) < new Date();
 const evalTag = (p) => p.evaluationStatus === "submitted" ? tag(p.reviewedBy ? "Reviewed" : "Submitted", "green") : p.evaluationStatus === "draft" ? tag("Draft", "amber") : tag("Not started");
 const decisionTag = (p) => tag(p.decision, DECISION_CLS[p.decision]);
-const pageUrl = (path) => new URL(`../${path}/`, location.href.split(/[?#]/)[0]).href;
+const pageUrl = (path) => new URL(path ? `../${path}/` : "../", location.href.split(/[?#]/)[0]).href;
 
 let toastTimer;
 function toast(message) { const t = $("toast"); t.textContent = message; t.classList.remove("hidden"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), 4000); }
@@ -340,8 +341,14 @@ function feedbackView(main) {
   open();
 }
 
+/* ---------- Links to every page ---------- */
+function linksView(main) {
+  main.innerHTML = `<h1>Links</h1><div class="links">${LINKS.map((g) => `<section class="box"><header><h2>${esc(g.title)}</h2><span class="muted">${esc(g.note)}</span></header>${g.pages.map(([name, path, about]) => `<div class="line"><span class="grow"><a href="${esc(pageUrl(path))}" target="_blank" rel="noopener">${esc(name)}</a>${about ? `<br><span class="muted">${esc(about)}</span>` : ""}</span><button type="button" class="btn" data-copy="${esc(pageUrl(path))}" aria-label="Copy the link to ${esc(name)}">Copy link</button></div>`).join("")}</section>`).join("")}</div>`;
+  main.onclick = (e) => { const b = e.target.closest("[data-copy]"); if (b) copy(b.dataset.copy, "Link copied"); };
+}
+
 /* ---------- Moving between pages ---------- */
-const VIEWS = { today: todayView, team: teamView, meetings: meetingsView, feedback: feedbackView };
+const VIEWS = { today: todayView, team: teamView, meetings: meetingsView, feedback: feedbackView, links: linksView };
 let current = {}, shownHash = "", warned = false;
 
 function draw() {

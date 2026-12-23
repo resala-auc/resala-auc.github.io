@@ -43,7 +43,7 @@ import {
   boardRoster, matchKey, MatchError, mutualMatches, PICKS, REASON_MAX, rowFromSubmission, submissionFromRow, SUBMITTED_AT_COLUMN as MATCH_SUBMITTED_AT_COLUMN, TIERS,
   TEAM_MATCH_HEADERS, validatePicks, type MatchSubmission
 } from "./team-match.ts";
-import { EvalError } from "./evaluation.ts";
+import { EvalError, isHostRole, withHosts } from "./evaluation.ts";
 import { connect, evaluationService, handleEvaluation, type Calendar, type EvaluationService, type Meeting } from "./evaluation-store.ts";
 const requestIdentity = new AsyncLocalStorage<RequestIdentity>();
 const GMAIL_CLIENT_SECRET = Deno.env.get("GMAIL_CLIENT_SECRET") ?? "";
@@ -14828,11 +14828,13 @@ const TEAM_MATCH_VIEWER_EMAILS = viewerList("TEAM_MATCH_VIEWER_EMAILS");
  */
 const EVALUATION_VIEWER_EMAILS = viewerList("EVALUATION_VIEWER_EMAILS");
 let evaluationServiceCache: EvaluationService | null = null;
+const evaluationRoster = async (fresh: boolean) =>
+  withHosts(boardRoster((await loadHierarchy(await getGoogleAccessToken(), fresh)).entries), Deno.env.get("EVALUATION_HOSTS") ?? "");
 
 function getEvaluationService(): EvaluationService {
   evaluationServiceCache ??= evaluationService({
     sql: connect(Deno.env.get("SUPABASE_DB_URL") ?? ""),
-    roster: async () => boardRoster((await loadHierarchy(await getGoogleAccessToken(), true)).entries),
+    roster: () => evaluationRoster(true),
     continuity: async () => {
       const { questions, responses } = await loadBoardContinuity(await getGoogleAccessToken());
       const byEmail: Record<string, Record<string, string>> = {};
@@ -14856,8 +14858,7 @@ function getEvaluationService(): EvaluationService {
  */
 const boardMeetingCalendar: Calendar = {
   async create(meeting) {
-    const hosts = boardRoster((await loadHierarchy(await getGoogleAccessToken())).entries)
-      .filter((p) => p.tier === "presidential" && /^(vice[\s-]*)?president$/i.test(p.role));
+    const hosts = (await evaluationRoster(false)).filter((p) => p.tier === "presidential" && isHostRole(p.role));
     const event = await boardMeetingRequest("POST", "?conferenceDataVersion=1&sendUpdates=all", {
       summary: `Resala AUC individual meeting: ${meeting.name}`,
       description: "Your end-of-semester individual meeting with the President and Vice President.\n\nTo change the time, message the Presidential Team.",

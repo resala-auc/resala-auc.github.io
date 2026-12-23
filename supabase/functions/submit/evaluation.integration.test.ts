@@ -69,6 +69,10 @@ test("two people racing for one time: exactly one gets it", async ([, a]) => {
 test("the Presidential Team and strangers can't book", async ([, a]) => {
   const { service } = setup();
   for (const who of ["pres@aucegypt.edu", "stranger@aucegypt.edu"]) await assertRejects(() => service.book(who, a), EvalError);
+  await assertRejects(() => service.saveSelfEvaluation("pres@aucegypt.edu", fill(SELF_EVALUATION)), EvalError);
+  assertEquals((await service.memberPage("pres@aucegypt.edu")).viewOnly, true);
+  assertEquals((await service.memberPage("nour@aucegypt.edu")).viewOnly, false);
+  await assertRejects(() => service.memberPage("stranger@aucegypt.edu"), EvalError);
 });
 
 test("moving updates the same event and frees the old time; a deleted event is remade", async ([, a, b, c]) => {

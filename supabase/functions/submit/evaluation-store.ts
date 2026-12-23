@@ -143,7 +143,10 @@ export function evaluationService({ sql, roster, continuity, calendar }: Deps) {
 
   /** What a Board member sees: their own meeting, open times, their self-evaluation. */
   async function memberPage(email: string) {
-    const me = await member(email);
+    // The Presidential Team may look at the page, but booking and saving still
+    // go through member(), which refuses them.
+    const host = (await roster()).find((p) => p.tier === "presidential" && p.email === lower(email));
+    const me = host ?? await member(email);
     const [[mine], [profile], slots] = await Promise.all([
       meetingRows(me.email),
       sql`select self_answers, self_at from ev_profiles where cycle = ${CYCLE} and email = ${me.email}`,
@@ -154,7 +157,7 @@ export function evaluationService({ sql, roster, continuity, calendar }: Deps) {
         order by s.starts_at`
     ]);
     return {
-      me: { name: me.name, email: me.email, role: me.role, committee: me.committee },
+      me: { name: me.name, email: me.email, role: me.role, committee: me.committee }, viewOnly: Boolean(host),
       meeting: viewMeeting(mine),
       slots: slots.map((s) => ({ id: s.id, startsAt: new Date(s.starts_at).toISOString() })),
       selfAnswers: profile?.self_answers ?? null, selfAt: profile?.self_at ?? null,
