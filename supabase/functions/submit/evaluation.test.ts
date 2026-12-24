@@ -63,9 +63,9 @@ Deno.test("named hosts replace the roster's President and Vice President, and ar
   assertEquals(withHosts(roster, ""), roster);
 });
 
-Deno.test("the feedback summary counts ratings and keeps every written answer", () => {
+Deno.test("the feedback summary counts ratings and leaves written answers out", () => {
   const people = summarizeFeedback([cleanFeedback(feedback({ youssef: { "6": "one" } })), cleanFeedback(feedback({ youssef: { "6": "two" } }))]);
   assertEquals(people[0].sections[0].questions[0].counts![0], { option: "Rarely", count: 2 });
-  assertEquals([...people[0].sections[4].questions[2].written!].sort(), ["one", "two"]);
+  assertEquals(JSON.stringify(people).includes('"one"'), false);
   assert(people[0].sections[4].questions[0].label.includes("Youssef"));
 });

@@ -70,8 +70,12 @@ td a { font-weight: 800; }
 .fb-bar { height: 10px; border-radius: 3px; background: var(--line-soft); }
 .fb-bar span { display: block; height: 100%; border-radius: 3px; background: var(--navy); }
 .fb-row.unsure .fb-bar span { background: #9aa5b8; }
-.said { margin: 0; padding: 0; list-style: none; }
-.said li { padding: 10px 0; border-bottom: 1px solid var(--line-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+#answers { scroll-margin-top: 180px; }
+.fb-nav { display: flex; gap: 12px; align-items: center; justify-content: space-between; text-align: center; margin-bottom: 20px; }
+.fb-nav h2 { margin: 0; }
+.fb-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.fb-three dt { font-size: 13px; font-weight: 700; }
+.fb-three dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 dialog { width: min(440px, calc(100% - 32px)); border: 0; border-radius: 12px; padding: 22px; box-shadow: 0 20px 60px rgba(8,29,87,.3); }
 dialog::backdrop { background: rgba(8,29,87,.45); }
@@ -90,4 +94,5 @@ dialog .foot { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-e
   .days { grid-template-columns: minmax(0, 1fr); }
   .links { columns: 1; }
   .fb-row { grid-template-columns: minmax(90px, 130px) 1fr 24px; }
+  .fb-three { grid-template-columns: 1fr; gap: 10px; }
 }

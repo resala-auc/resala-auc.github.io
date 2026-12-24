@@ -154,7 +154,13 @@ test("feedback stays shut until evaluations are in, unless opened early", async 
   await service.submitFeedback(Object.fromEntries(FEEDBACK_SUBJECTS.map((s) => [s.id, fill(FEEDBACK)])));
   const shut = await service.openFeedback(false);
   assertEquals([shut.locked, shut.pending, shut.count, shut.people], [true, 3, 1, undefined]);
-  assertEquals((await service.openFeedback(true)).people?.length, 3);
+  const second = Object.fromEntries(FEEDBACK_SUBJECTS.map((s) => [s.id, { ...fill(FEEDBACK), "6": `second on ${s.id}`, "7": "second again" }]));
+  await service.submitFeedback(second);
+  const early = await service.openFeedback(true);
+  assertEquals([early.people?.length, early.responses?.length], [3, 2]);
+  // One person's answers stay together, about all three.
+  assertEquals(early.responses!.filter((r) => r.answers.youssef["6"] === "second on youssef").map((r) => r.answers), [second]);
+  assertEquals(early.responses!.map((r) => r.code), (await service.openFeedback(true)).responses!.map((r) => r.code));
   for (const p of board.slice(1)) await service.saveEvaluation({ email: p.email, answers: fill(EVALUATION), submit: true, version: 0 }, "x");
   assertEquals((await service.openFeedback(false)).locked, false);
   assertEquals(Object.keys((await sql`select * from ev_feedback`)[0]).sort(), ["answers", "cycle", "id"]);

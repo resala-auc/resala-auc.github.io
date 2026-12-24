@@ -319,20 +319,7 @@ export function cleanFeedback(input: unknown): Record<string, Answers> {
   return out;
 }
 
-const shuffled = <T>(list: T[]): T[] => {
-  const copy = [...list];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-};
-
-/**
- * Totals per question and written answers in a random order, so nobody can
- * line one person's answers up across questions. Raw submissions never leave
- * the server.
- */
+/** How often each option was chosen, per person. Written answers stay with their submission. */
 export function summarizeFeedback(submissions: Array<Record<string, Answers>>) {
   return FEEDBACK_SUBJECTS.map((subject) => {
     const mine = submissions.map((s) => s[subject.id] ?? {});
@@ -340,14 +327,10 @@ export function summarizeFeedback(submissions: Array<Record<string, Answers>>) {
       ...subject,
       sections: FEEDBACK.map((section) => ({
         title: section.title,
-        questions: section.questions.map((q) => {
-          const values = mine.map((a) => a[q.id]).filter((v): v is string => typeof v === "string" && v !== "");
-          return {
-            label: q.label.replaceAll("{name}", subject.name),
-            counts: q.options ? q.options.map((option) => ({ option, count: values.filter((v) => v === option).length })) : null,
-            written: q.options ? null : shuffled(values)
-          };
-        })
+        questions: section.questions.filter((q) => q.options).map((q) => ({
+          label: q.label.replaceAll("{name}", subject.name),
+          counts: q.options!.map((option) => ({ option, count: mine.filter((a) => a[q.id] === option).length }))
+        }))
       }))
     };
   });

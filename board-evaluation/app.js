@@ -325,16 +325,27 @@ function feedbackView(main) {
         return;
       }
       if (!body.count) { box.innerHTML = `<div class="box empty"><strong>No answers yet</strong>Share the link above with the whole team.</div>`; return; }
-      box.innerHTML = `<p class="muted">${body.count} ${body.count === 1 ? "answer" : "answers"}. Written answers are in a random order for each question.</p>
-        <section class="box"><div class="tabs" role="tablist">${body.people.map((p, i) => `<button type="button" role="tab" data-i="${i}">${esc(p.fullName)}</button>`).join("")}</div><div class="pad" id="about"></div></section>`;
-      const show = (i) => {
-        box.querySelectorAll(".tabs button").forEach((b, j) => b.setAttribute("aria-selected", String(i === j)));
-        $("about").innerHTML = body.people[i].sections.map((s) => `<section class="part"><h2>${esc(s.title)}</h2>${s.questions.map((q) => `<div class="fb-q"><h3>${esc(q.label)}</h3>${q.counts
-          ? q.counts.map((c) => `<div class="fb-row ${/^I haven/.test(c.option) ? "unsure" : ""}"><span>${esc(c.option)}</span><span class="fb-bar"><span style="width:${c.count / body.count * 100}%"></span></span><b>${c.count}</b></div>`).join("")
-          : q.written.length ? `<ul class="said">${q.written.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : `<span class="muted">No answers</span>`}</div>`).join("")}</section>`).join("");
+      const generic = (label) => label.replaceAll("{name}", "this person");
+      const response = (i) => {
+        const r = body.responses[i];
+        return `<div class="fb-nav"><button type="button" class="btn" data-go="${i - 1}" ${i ? "" : "disabled"}>Previous</button>
+            <div><h2>Response ${i + 1} of ${body.count}</h2><span class="muted">Code ${esc(r.code)}. The number can change when new answers arrive, the code doesn’t.</span></div>
+            <button type="button" class="btn" data-go="${i + 1}" ${i < body.count - 1 ? "" : "disabled"}>Next</button></div>
+          ${body.sections.map((s) => `<section class="part"><h2>${esc(s.title)}</h2>${s.questions.map((q) => `<div class="fb-q"><h3>${esc(generic(q.label))}</h3><dl class="fb-three">${body.people.map((p) => {
+            const answer = r.answers[p.id]?.[q.id];
+            return `<div><dt>${esc(p.name)}</dt><dd class="${answer ? "" : "muted"}">${esc(answer || "No answer")}</dd></div>`;
+          }).join("")}</dl></div>`).join("")}</section>`).join("")}`;
       };
-      box.querySelector(".tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(Number(b.dataset.i)); });
-      show(0);
+      const totals = () => body.people.map((p) => `<section class="part"><h2>${esc(p.fullName)}</h2>${p.sections.flatMap((s) => s.questions).map((q) => `<div class="fb-q"><h3>${esc(q.label)}</h3>${q.counts.map((c) =>
+        `<div class="fb-row ${/^I haven/.test(c.option) ? "unsure" : ""}"><span>${esc(c.option)}</span><span class="fb-bar"><span style="width:${c.count / body.count * 100}%"></span></span><b>${c.count}</b></div>`).join("")}</div>`).join("")}</section>`).join("");
+      box.innerHTML = `<section class="box"><div class="tabs" role="tablist"><button type="button" role="tab" data-view="each">One person at a time</button><button type="button" role="tab" data-view="totals">Rating totals</button></div><div class="pad" id="about"></div></section>`;
+      const show = (view, i = 0) => {
+        box.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
+        $("about").innerHTML = view === "each" ? response(i) : totals();
+      };
+      box.querySelector(".tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.view); });
+      $("about").addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) { show("each", Number(b.dataset.go)); box.scrollIntoView(); } });
+      show("each");
     } catch (error) { if (box.isConnected) box.innerHTML = `<div class="box empty"><strong>Couldn’t load the feedback</strong>${esc(error.message)}</div>`; }
   };
   open();

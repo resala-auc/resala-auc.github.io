@@ -382,9 +382,15 @@ export function evaluationService({ sql, roster, continuity, calendar }: Deps) {
     const done = await sql`select email from ev_profiles where cycle = ${CYCLE} and evaluation_status = 'submitted'`;
     const submitted = new Set(done.map((r) => r.email));
     const pending = people.filter((p) => !submitted.has(p.email)).length;
-    const rows = await sql`select answers from ev_feedback where cycle = ${CYCLE} order by id`;
+    const rows = await sql`select id, answers from ev_feedback where cycle = ${CYCLE} order by id`;
     if (pending && !early) return { locked: true, pending, count: rows.length };
-    return { locked: false, pending, count: rows.length, people: summarizeFeedback(rows.map((r) => r.answers)) };
+    // Each submission stays whole. Ids are random, so neither the order nor the
+    // code says when an answer came in; the code survives new ones arriving.
+    return {
+      locked: false, pending, count: rows.length, sections: FEEDBACK,
+      responses: rows.map((r) => ({ code: String(r.id).slice(0, 4).toUpperCase(), answers: r.answers })),
+      people: summarizeFeedback(rows.map((r) => r.answers))
+    };
   }
 
   return {
